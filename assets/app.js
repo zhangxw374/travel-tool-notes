@@ -986,6 +986,7 @@ function render(scrollMode = 'preserve') {
           <div class="chat-quick">
             <button type="button" class="chat-quick-button" data-action="quick-command" data-command="重新求解"${pending ? ' disabled' : ''}>重新求解</button>
             <button type="button" class="chat-quick-button" data-action="new-trip"${pending ? ' disabled' : ''}>新建旅行</button>
+            <button type="button" class="chat-quick-button" data-action="model-settings"${pending ? ' disabled' : ''}>模型设置</button>
             <button type="button" class="chat-quick-button" data-action="quick-command" data-command="帮助"${pending ? ' disabled' : ''}>帮助</button>
           </div>
           <button type="submit" class="chat-send" aria-label="发送" title="发送"${draft.trim() && !pending ? '' : ' disabled'}>${SEND_ICON}</button>

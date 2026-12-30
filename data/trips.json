@@ -1,0 +1,2577 @@
+{
+  "schemaVersion": 1,
+  "activeTripId": "macau-2027-01-03",
+  "trips": [
+    {
+      "id": "macau-2027-01-03",
+      "title": "澳门一日游",
+      "destination": "澳门",
+      "date": "2027-01-03",
+      "summary": "5名同学从深圳出发：3人大学城、2人大运，当天往返。优先把总花费压低，尽量多去地图点。",
+      "pointsTotal": 15,
+      "pointsCovered": 15,
+      "recommendedPlanId": "A",
+      "updatedAt": "2026-12-30T10:08:45.622Z",
+      "constraints": [
+        {
+          "id": "travelers",
+          "label": "同行",
+          "value": "5人；3人从大学城、2人从大运出发"
+        },
+        {
+          "id": "documents",
+          "label": "证件",
+          "value": "5人均有有效港澳通行证及澳门签注"
+        },
+        {
+          "id": "budget",
+          "label": "花费偏好",
+          "value": "能省则省；餐饮和门票列选择"
+        },
+        {
+          "id": "pace",
+          "label": "游玩目标",
+          "value": "尽量多去，不要求全去"
+        },
+        {
+          "id": "food",
+          "label": "饮食",
+          "value": "至少1人不吃辣、至少1人不吃海鲜；无已知过敏"
+        },
+        {
+          "id": "return",
+          "label": "回程要求",
+          "value": "21:30到西丽/大运；不接受深夜转车"
+        }
+      ],
+      "plans": [
+        {
+          "id": "A",
+          "name": "极限省钱",
+          "recommended": true,
+          "points": 15,
+          "steps": 19000,
+          "stepsExact": 19030,
+          "localTransport": "MOP 0",
+          "localTransportCost": 0,
+          "localCurrency": "MOP",
+          "tickets": "¥0",
+          "costCnyPerPerson": 33.6,
+          "costCnyGroup": 168,
+          "badges": [
+            "15/15 个点",
+            "约19,000步",
+            "当地交通 MOP 0"
+          ],
+          "summary": "澳门境内只用免费接驳和步行，不排队坐永利皇宫SkyCab，把时间留给赶21:30直达大运的返程。",
+          "tradeoffs": [
+            "餐饮、共享单车和付费体验另计"
+          ],
+          "itinerary": [
+            {
+              "time": "05:50",
+              "title": "大运地铁6号/14b出口集合",
+              "kind": "departure",
+              "detail": "2位大运同学在此候车"
+            },
+            {
+              "time": "06:00",
+              "title": "大运 → 西丽 → 拱北",
+              "kind": "transit",
+              "detail": "07:00到西丽上人，约09:00到拱北公交站；¥16.8/人"
+            },
+            {
+              "time": "06:30左右",
+              "title": "大学城 → 西丽B出口",
+              "kind": "transfer",
+              "detail": "3位同学骑共享单车，06:50前到上车点"
+            },
+            {
+              "time": "09:00–09:50",
+              "title": "拱北口岸过关",
+              "kind": "checkpoint",
+              "detail": "步行到口岸并出澳门，预留50分钟"
+            },
+            {
+              "time": "09:50–10:30",
+              "title": "关闸 → 永利澳门",
+              "kind": "transit",
+              "detail": "免费发财车关闸→永利澳门；09:00–23:30，约10–20分钟/班，车程按30分钟预留",
+              "transferId": "gate-wynn"
+            },
+            {
+              "time": "10:30–11:03",
+              "title": "永利澳门 → 媽閣廟",
+              "kind": "transfer",
+              "from": "wynn-macau",
+              "to": "a-ma",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 3628
+            },
+            {
+              "time": "11:03–11:23",
+              "title": "媽閣廟",
+              "kind": "sight",
+              "placeId": "a-ma",
+              "detail": "游览20分钟"
+            },
+            {
+              "time": "11:23–11:43",
+              "title": "媽閣廟 → 议事亭前地＋简餐",
+              "kind": "transfer",
+              "from": "a-ma",
+              "to": "senado",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 2075
+            },
+            {
+              "time": "11:43–12:28",
+              "title": "议事亭前地＋简餐",
+              "kind": "sight",
+              "placeId": "senado",
+              "detail": "游览15分钟＋简餐30分钟"
+            },
+            {
+              "time": "12:28–12:31",
+              "title": "议事亭前地＋简餐 → 澳門玫瑰聖母堂",
+              "kind": "transfer",
+              "from": "senado",
+              "to": "rose",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 326
+            },
+            {
+              "time": "12:31–12:46",
+              "title": "澳門玫瑰聖母堂",
+              "kind": "sight",
+              "placeId": "rose",
+              "detail": "仅安排外景；是否可入内以当天为准"
+            },
+            {
+              "time": "12:46–12:51",
+              "title": "澳門玫瑰聖母堂 → 恋爱巷",
+              "kind": "transfer",
+              "from": "rose",
+              "to": "travessa-amor",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 497
+            },
+            {
+              "time": "12:51–13:01",
+              "title": "恋爱巷",
+              "kind": "sight",
+              "placeId": "travessa-amor"
+            },
+            {
+              "time": "13:01–13:02",
+              "title": "恋爱巷 → 大三巴牌坊",
+              "kind": "transfer",
+              "from": "travessa-amor",
+              "to": "st-pauls",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 126
+            },
+            {
+              "time": "13:02–13:27",
+              "title": "大三巴牌坊",
+              "kind": "sight",
+              "placeId": "st-pauls",
+              "detail": "牌坊外景；遗址与博物馆按开放时间"
+            },
+            {
+              "time": "13:27–13:34",
+              "title": "大三巴牌坊 → 疯堂斜巷",
+              "kind": "transfer",
+              "from": "st-pauls",
+              "to": "st-lazarus",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 754
+            },
+            {
+              "time": "13:34–13:49",
+              "title": "疯堂斜巷",
+              "kind": "sight",
+              "placeId": "st-lazarus"
+            },
+            {
+              "time": "13:49–14:02",
+              "title": "疯堂斜巷 → 东望洋炮台与灯塔",
+              "kind": "transfer",
+              "from": "st-lazarus",
+              "to": "guia-fort",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 1382
+            },
+            {
+              "time": "14:02–14:32",
+              "title": "东望洋炮台与灯塔",
+              "kind": "sight",
+              "placeId": "guia-fort",
+              "detail": "17:30停止入场；灯塔不对外开放"
+            },
+            {
+              "time": "14:32–14:45",
+              "title": "东望洋炮台与灯塔 → 东望洋新街",
+              "kind": "transfer",
+              "from": "guia-fort",
+              "to": "guia-street",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 1439
+            },
+            {
+              "time": "14:45–15:00",
+              "title": "东望洋新街",
+              "kind": "sight",
+              "placeId": "guia-street",
+              "detail": "街拍点"
+            },
+            {
+              "time": "15:00–15:11",
+              "title": "东望洋新街 → 永利澳门",
+              "kind": "transfer",
+              "from": "guia-street",
+              "to": "wynn-macau",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 1145
+            },
+            {
+              "time": "15:11–15:46",
+              "title": "永利澳门 → 永利皇宫",
+              "kind": "transit",
+              "detail": "免费发财车永利澳门→永利皇宫；约15–20分钟/班，车程约25分钟",
+              "transferId": "wynn-palace"
+            },
+            {
+              "time": "15:46–16:01",
+              "title": "永利皇宮",
+              "kind": "sight",
+              "placeId": "wynn-palace",
+              "detail": "大堂、外景、表演湖；不排队坐SkyCab"
+            },
+            {
+              "time": "16:01–16:10",
+              "title": "永利皇宮 → 美狮美高梅",
+              "kind": "transfer",
+              "from": "wynn-palace",
+              "to": "mgm-cotai",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 998
+            },
+            {
+              "time": "16:10–16:30",
+              "title": "美狮美高梅",
+              "kind": "sight",
+              "placeId": "mgm-cotai",
+              "detail": "可看《光之境》免费展"
+            },
+            {
+              "time": "16:30–16:44",
+              "title": "美狮美高梅 → 澳門伦敦人",
+              "kind": "transfer",
+              "from": "mgm-cotai",
+              "to": "londoner",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 1538
+            },
+            {
+              "time": "16:44–17:04",
+              "title": "澳門伦敦人",
+              "kind": "sight",
+              "placeId": "londoner"
+            },
+            {
+              "time": "17:04–17:13",
+              "title": "澳門伦敦人 → 艾菲尔铁塔",
+              "kind": "transfer",
+              "from": "londoner",
+              "to": "eiffel",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 930
+            },
+            {
+              "time": "17:13–17:28",
+              "title": "艾菲尔铁塔",
+              "kind": "sight",
+              "placeId": "eiffel",
+              "detail": "看外景，不登塔"
+            },
+            {
+              "time": "17:28–17:51",
+              "title": "艾菲尔铁塔 → 龍環葡韻住宅式博物館",
+              "kind": "transfer",
+              "from": "eiffel",
+              "to": "taipa-houses",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 2417
+            },
+            {
+              "time": "17:51–18:16",
+              "title": "龍環葡韻住宅式博物館",
+              "kind": "sight",
+              "placeId": "taipa-houses",
+              "detail": "周一闭馆；18:30停止入场"
+            },
+            {
+              "time": "18:16–18:21",
+              "title": "龍環葡韻住宅式博物館 → 官也街",
+              "kind": "transfer",
+              "from": "taipa-houses",
+              "to": "cunha",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 559
+            },
+            {
+              "time": "18:21–18:51",
+              "title": "官也街",
+              "kind": "sight",
+              "placeId": "cunha",
+              "detail": "可吃晚餐"
+            },
+            {
+              "time": "18:51–19:02",
+              "title": "官也街 → 澳门威尼斯人",
+              "kind": "transfer",
+              "from": "cunha",
+              "to": "venetian",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 1216
+            },
+            {
+              "time": "19:02–19:27",
+              "title": "澳门威尼斯人",
+              "kind": "sight",
+              "placeId": "venetian"
+            },
+            {
+              "time": "19:27–20:15",
+              "title": "威尼斯人 → 关闸",
+              "kind": "transit",
+              "detail": "西翼大堂免费发财车威尼斯人→关闸；09:30–22:00，约5–10分钟/班，车程按20–30分钟预留",
+              "transferId": "venetian-gate"
+            },
+            {
+              "time": "20:15–21:05",
+              "title": "过关并走到拱北公交站",
+              "kind": "checkpoint",
+              "detail": "目标20:50–21:05到位，等21:30班"
+            },
+            {
+              "time": "21:30",
+              "title": "回程：拱北 → 西丽 → 大运",
+              "kind": "return",
+              "detail": "最后一班到大运，也停西丽。3位大学城在西丽下车，2位大运继续坐到大运"
+            }
+          ],
+          "solver": {
+            "objectives": [
+              "localTransportCost",
+              "totalSteps",
+              "totalMinutes"
+            ],
+            "stepsExact": 19030,
+            "stepsRounded": 19000,
+            "localTransportCost": 0,
+            "localTransportCny": 0,
+            "localCurrency": "MOP",
+            "paidLegs": [],
+            "stageRoutes": [
+              {
+                "stageId": "peninsula",
+                "order": [
+                  "a-ma",
+                  "senado",
+                  "rose",
+                  "travessa-amor",
+                  "st-pauls",
+                  "st-lazarus",
+                  "guia-fort",
+                  "guia-street"
+                ]
+              },
+              {
+                "stageId": "cotai",
+                "order": [
+                  "wynn-palace",
+                  "mgm-cotai",
+                  "londoner",
+                  "eiffel",
+                  "taipa-houses",
+                  "cunha",
+                  "venetian"
+                ]
+              }
+            ],
+            "modelVersion": 1
+          }
+        },
+        {
+          "id": "B",
+          "name": "少走一档",
+          "recommended": false,
+          "points": 15,
+          "steps": 13300,
+          "stepsExact": 13327,
+          "localTransport": "MOP 12/人",
+          "localTransportCost": 12,
+          "localCurrency": "MOP",
+          "tickets": "¥0",
+          "costCnyPerPerson": 43.6,
+          "costCnyGroup": 218,
+          "badges": [
+            "15/15 个点",
+            "约13,300步",
+            "10路巴士 × 2"
+          ],
+          "summary": "在省钱的基础上允许付费巴士，减少步行消耗，同样要赶上21:30直达大运的返程。",
+          "tradeoffs": [
+            "付费路段按规划假设计费，出行前需核实当天线路与票价"
+          ],
+          "itinerary": [
+            {
+              "time": "05:50",
+              "title": "大运地铁6号/14b出口集合",
+              "kind": "departure",
+              "detail": "2位大运同学在此候车"
+            },
+            {
+              "time": "06:00",
+              "title": "大运 → 西丽 → 拱北",
+              "kind": "transit",
+              "detail": "07:00到西丽上人，约09:00到拱北公交站；¥16.8/人"
+            },
+            {
+              "time": "06:30左右",
+              "title": "大学城 → 西丽B出口",
+              "kind": "transfer",
+              "detail": "3位同学骑共享单车，06:50前到上车点"
+            },
+            {
+              "time": "09:00–09:50",
+              "title": "拱北口岸过关",
+              "kind": "checkpoint",
+              "detail": "步行到口岸并出澳门，预留50分钟"
+            },
+            {
+              "time": "09:50–10:30",
+              "title": "关闸 → 永利澳门",
+              "kind": "transit",
+              "detail": "免费发财车关闸→永利澳门；09:00–23:30，约10–20分钟/班，车程按30分钟预留",
+              "transferId": "gate-wynn"
+            },
+            {
+              "time": "10:30–11:03",
+              "title": "永利澳门 → 媽閣廟",
+              "kind": "transit",
+              "from": "wynn-macau",
+              "to": "a-ma",
+              "mode": "bus",
+              "detail": "10路巴士 · MOP 6",
+              "costLocalPerPerson": 6
+            },
+            {
+              "time": "11:03–11:23",
+              "title": "媽閣廟",
+              "kind": "sight",
+              "placeId": "a-ma",
+              "detail": "游览20分钟"
+            },
+            {
+              "time": "11:23–11:43",
+              "title": "媽閣廟 → 议事亭前地＋简餐",
+              "kind": "transit",
+              "from": "a-ma",
+              "to": "senado",
+              "mode": "bus",
+              "detail": "10路巴士 · MOP 6",
+              "costLocalPerPerson": 6
+            },
+            {
+              "time": "11:43–12:28",
+              "title": "议事亭前地＋简餐",
+              "kind": "sight",
+              "placeId": "senado",
+              "detail": "游览15分钟＋简餐30分钟"
+            },
+            {
+              "time": "12:28–12:31",
+              "title": "议事亭前地＋简餐 → 澳門玫瑰聖母堂",
+              "kind": "transfer",
+              "from": "senado",
+              "to": "rose",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 326
+            },
+            {
+              "time": "12:31–12:46",
+              "title": "澳門玫瑰聖母堂",
+              "kind": "sight",
+              "placeId": "rose",
+              "detail": "仅安排外景；是否可入内以当天为准"
+            },
+            {
+              "time": "12:46–12:51",
+              "title": "澳門玫瑰聖母堂 → 恋爱巷",
+              "kind": "transfer",
+              "from": "rose",
+              "to": "travessa-amor",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 497
+            },
+            {
+              "time": "12:51–13:01",
+              "title": "恋爱巷",
+              "kind": "sight",
+              "placeId": "travessa-amor"
+            },
+            {
+              "time": "13:01–13:02",
+              "title": "恋爱巷 → 大三巴牌坊",
+              "kind": "transfer",
+              "from": "travessa-amor",
+              "to": "st-pauls",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 126
+            },
+            {
+              "time": "13:02–13:27",
+              "title": "大三巴牌坊",
+              "kind": "sight",
+              "placeId": "st-pauls",
+              "detail": "牌坊外景；遗址与博物馆按开放时间"
+            },
+            {
+              "time": "13:27–13:34",
+              "title": "大三巴牌坊 → 疯堂斜巷",
+              "kind": "transfer",
+              "from": "st-pauls",
+              "to": "st-lazarus",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 754
+            },
+            {
+              "time": "13:34–13:49",
+              "title": "疯堂斜巷",
+              "kind": "sight",
+              "placeId": "st-lazarus"
+            },
+            {
+              "time": "13:49–14:02",
+              "title": "疯堂斜巷 → 东望洋炮台与灯塔",
+              "kind": "transfer",
+              "from": "st-lazarus",
+              "to": "guia-fort",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 1382
+            },
+            {
+              "time": "14:02–14:32",
+              "title": "东望洋炮台与灯塔",
+              "kind": "sight",
+              "placeId": "guia-fort",
+              "detail": "17:30停止入场；灯塔不对外开放"
+            },
+            {
+              "time": "14:32–14:45",
+              "title": "东望洋炮台与灯塔 → 东望洋新街",
+              "kind": "transfer",
+              "from": "guia-fort",
+              "to": "guia-street",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 1439
+            },
+            {
+              "time": "14:45–15:00",
+              "title": "东望洋新街",
+              "kind": "sight",
+              "placeId": "guia-street",
+              "detail": "街拍点"
+            },
+            {
+              "time": "15:00–15:11",
+              "title": "东望洋新街 → 永利澳门",
+              "kind": "transfer",
+              "from": "guia-street",
+              "to": "wynn-macau",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 1145
+            },
+            {
+              "time": "15:11–15:46",
+              "title": "永利澳门 → 永利皇宫",
+              "kind": "transit",
+              "detail": "免费发财车永利澳门→永利皇宫；约15–20分钟/班，车程约25分钟",
+              "transferId": "wynn-palace"
+            },
+            {
+              "time": "15:46–16:01",
+              "title": "永利皇宮",
+              "kind": "sight",
+              "placeId": "wynn-palace",
+              "detail": "大堂、外景、表演湖；不排队坐SkyCab"
+            },
+            {
+              "time": "16:01–16:10",
+              "title": "永利皇宮 → 美狮美高梅",
+              "kind": "transfer",
+              "from": "wynn-palace",
+              "to": "mgm-cotai",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 998
+            },
+            {
+              "time": "16:10–16:30",
+              "title": "美狮美高梅",
+              "kind": "sight",
+              "placeId": "mgm-cotai",
+              "detail": "可看《光之境》免费展"
+            },
+            {
+              "time": "16:30–16:44",
+              "title": "美狮美高梅 → 澳門伦敦人",
+              "kind": "transfer",
+              "from": "mgm-cotai",
+              "to": "londoner",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 1538
+            },
+            {
+              "time": "16:44–17:04",
+              "title": "澳門伦敦人",
+              "kind": "sight",
+              "placeId": "londoner"
+            },
+            {
+              "time": "17:04–17:13",
+              "title": "澳門伦敦人 → 艾菲尔铁塔",
+              "kind": "transfer",
+              "from": "londoner",
+              "to": "eiffel",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 930
+            },
+            {
+              "time": "17:13–17:28",
+              "title": "艾菲尔铁塔",
+              "kind": "sight",
+              "placeId": "eiffel",
+              "detail": "看外景，不登塔"
+            },
+            {
+              "time": "17:28–17:51",
+              "title": "艾菲尔铁塔 → 龍環葡韻住宅式博物館",
+              "kind": "transfer",
+              "from": "eiffel",
+              "to": "taipa-houses",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 2417
+            },
+            {
+              "time": "17:51–18:16",
+              "title": "龍環葡韻住宅式博物館",
+              "kind": "sight",
+              "placeId": "taipa-houses",
+              "detail": "周一闭馆；18:30停止入场"
+            },
+            {
+              "time": "18:16–18:21",
+              "title": "龍環葡韻住宅式博物館 → 官也街",
+              "kind": "transfer",
+              "from": "taipa-houses",
+              "to": "cunha",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 559
+            },
+            {
+              "time": "18:21–18:51",
+              "title": "官也街",
+              "kind": "sight",
+              "placeId": "cunha",
+              "detail": "可吃晚餐"
+            },
+            {
+              "time": "18:51–19:02",
+              "title": "官也街 → 澳门威尼斯人",
+              "kind": "transfer",
+              "from": "cunha",
+              "to": "venetian",
+              "mode": "walk",
+              "detail": "步行",
+              "stepsFromPrev": 1216
+            },
+            {
+              "time": "19:02–19:27",
+              "title": "澳门威尼斯人",
+              "kind": "sight",
+              "placeId": "venetian"
+            },
+            {
+              "time": "19:27–20:15",
+              "title": "威尼斯人 → 关闸",
+              "kind": "transit",
+              "detail": "西翼大堂免费发财车威尼斯人→关闸；09:30–22:00，约5–10分钟/班，车程按20–30分钟预留",
+              "transferId": "venetian-gate"
+            },
+            {
+              "time": "20:15–21:05",
+              "title": "过关并走到拱北公交站",
+              "kind": "checkpoint",
+              "detail": "目标20:50–21:05到位，等21:30班"
+            },
+            {
+              "time": "21:30",
+              "title": "回程：拱北 → 西丽 → 大运",
+              "kind": "return",
+              "detail": "最后一班到大运，也停西丽。3位大学城在西丽下车，2位大运继续坐到大运"
+            }
+          ],
+          "solver": {
+            "objectives": [
+              "totalSteps",
+              "localTransportCost",
+              "totalMinutes"
+            ],
+            "stepsExact": 13327,
+            "stepsRounded": 13300,
+            "localTransportCost": 12,
+            "localTransportCny": 9.96,
+            "localCurrency": "MOP",
+            "paidLegs": [
+              {
+                "from": "wynn-macau",
+                "to": "a-ma",
+                "mode": "bus",
+                "label": "10路巴士",
+                "costLocal": 6
+              },
+              {
+                "from": "a-ma",
+                "to": "senado",
+                "mode": "bus",
+                "label": "10路巴士",
+                "costLocal": 6
+              }
+            ],
+            "stageRoutes": [
+              {
+                "stageId": "peninsula",
+                "order": [
+                  "a-ma",
+                  "senado",
+                  "rose",
+                  "travessa-amor",
+                  "st-pauls",
+                  "st-lazarus",
+                  "guia-fort",
+                  "guia-street"
+                ]
+              },
+              {
+                "stageId": "cotai",
+                "order": [
+                  "wynn-palace",
+                  "mgm-cotai",
+                  "londoner",
+                  "eiffel",
+                  "taipa-houses",
+                  "cunha",
+                  "venetian"
+                ]
+              }
+            ],
+            "modelVersion": 1
+          }
+        }
+      ],
+      "itinerary": [
+        {
+          "time": "05:50",
+          "title": "大运地铁6号/14b出口集合",
+          "kind": "departure",
+          "detail": "2位大运同学在此候车"
+        },
+        {
+          "time": "06:00",
+          "title": "大运 → 西丽 → 拱北",
+          "kind": "transit",
+          "detail": "07:00到西丽上人，约09:00到拱北公交站；¥16.8/人"
+        },
+        {
+          "time": "06:30左右",
+          "title": "大学城 → 西丽B出口",
+          "kind": "transfer",
+          "detail": "3位同学骑共享单车，06:50前到上车点"
+        },
+        {
+          "time": "09:00–09:50",
+          "title": "拱北口岸过关",
+          "kind": "checkpoint",
+          "detail": "步行到口岸并出澳门，预留50分钟"
+        },
+        {
+          "time": "09:50–10:30",
+          "title": "关闸 → 永利澳门",
+          "kind": "transit",
+          "detail": "免费发财车关闸→永利澳门；09:00–23:30，约10–20分钟/班，车程按30分钟预留",
+          "transferId": "gate-wynn"
+        },
+        {
+          "time": "10:30–11:03",
+          "title": "永利澳门 → 媽閣廟",
+          "kind": "transfer",
+          "from": "wynn-macau",
+          "to": "a-ma",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 3628
+        },
+        {
+          "time": "11:03–11:23",
+          "title": "媽閣廟",
+          "kind": "sight",
+          "placeId": "a-ma",
+          "detail": "游览20分钟"
+        },
+        {
+          "time": "11:23–11:43",
+          "title": "媽閣廟 → 议事亭前地＋简餐",
+          "kind": "transfer",
+          "from": "a-ma",
+          "to": "senado",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 2075
+        },
+        {
+          "time": "11:43–12:28",
+          "title": "议事亭前地＋简餐",
+          "kind": "sight",
+          "placeId": "senado",
+          "detail": "游览15分钟＋简餐30分钟"
+        },
+        {
+          "time": "12:28–12:31",
+          "title": "议事亭前地＋简餐 → 澳門玫瑰聖母堂",
+          "kind": "transfer",
+          "from": "senado",
+          "to": "rose",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 326
+        },
+        {
+          "time": "12:31–12:46",
+          "title": "澳門玫瑰聖母堂",
+          "kind": "sight",
+          "placeId": "rose",
+          "detail": "仅安排外景；是否可入内以当天为准"
+        },
+        {
+          "time": "12:46–12:51",
+          "title": "澳門玫瑰聖母堂 → 恋爱巷",
+          "kind": "transfer",
+          "from": "rose",
+          "to": "travessa-amor",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 497
+        },
+        {
+          "time": "12:51–13:01",
+          "title": "恋爱巷",
+          "kind": "sight",
+          "placeId": "travessa-amor"
+        },
+        {
+          "time": "13:01–13:02",
+          "title": "恋爱巷 → 大三巴牌坊",
+          "kind": "transfer",
+          "from": "travessa-amor",
+          "to": "st-pauls",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 126
+        },
+        {
+          "time": "13:02–13:27",
+          "title": "大三巴牌坊",
+          "kind": "sight",
+          "placeId": "st-pauls",
+          "detail": "牌坊外景；遗址与博物馆按开放时间"
+        },
+        {
+          "time": "13:27–13:34",
+          "title": "大三巴牌坊 → 疯堂斜巷",
+          "kind": "transfer",
+          "from": "st-pauls",
+          "to": "st-lazarus",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 754
+        },
+        {
+          "time": "13:34–13:49",
+          "title": "疯堂斜巷",
+          "kind": "sight",
+          "placeId": "st-lazarus"
+        },
+        {
+          "time": "13:49–14:02",
+          "title": "疯堂斜巷 → 东望洋炮台与灯塔",
+          "kind": "transfer",
+          "from": "st-lazarus",
+          "to": "guia-fort",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 1382
+        },
+        {
+          "time": "14:02–14:32",
+          "title": "东望洋炮台与灯塔",
+          "kind": "sight",
+          "placeId": "guia-fort",
+          "detail": "17:30停止入场；灯塔不对外开放"
+        },
+        {
+          "time": "14:32–14:45",
+          "title": "东望洋炮台与灯塔 → 东望洋新街",
+          "kind": "transfer",
+          "from": "guia-fort",
+          "to": "guia-street",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 1439
+        },
+        {
+          "time": "14:45–15:00",
+          "title": "东望洋新街",
+          "kind": "sight",
+          "placeId": "guia-street",
+          "detail": "街拍点"
+        },
+        {
+          "time": "15:00–15:11",
+          "title": "东望洋新街 → 永利澳门",
+          "kind": "transfer",
+          "from": "guia-street",
+          "to": "wynn-macau",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 1145
+        },
+        {
+          "time": "15:11–15:46",
+          "title": "永利澳门 → 永利皇宫",
+          "kind": "transit",
+          "detail": "免费发财车永利澳门→永利皇宫；约15–20分钟/班，车程约25分钟",
+          "transferId": "wynn-palace"
+        },
+        {
+          "time": "15:46–16:01",
+          "title": "永利皇宮",
+          "kind": "sight",
+          "placeId": "wynn-palace",
+          "detail": "大堂、外景、表演湖；不排队坐SkyCab"
+        },
+        {
+          "time": "16:01–16:10",
+          "title": "永利皇宮 → 美狮美高梅",
+          "kind": "transfer",
+          "from": "wynn-palace",
+          "to": "mgm-cotai",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 998
+        },
+        {
+          "time": "16:10–16:30",
+          "title": "美狮美高梅",
+          "kind": "sight",
+          "placeId": "mgm-cotai",
+          "detail": "可看《光之境》免费展"
+        },
+        {
+          "time": "16:30–16:44",
+          "title": "美狮美高梅 → 澳門伦敦人",
+          "kind": "transfer",
+          "from": "mgm-cotai",
+          "to": "londoner",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 1538
+        },
+        {
+          "time": "16:44–17:04",
+          "title": "澳門伦敦人",
+          "kind": "sight",
+          "placeId": "londoner"
+        },
+        {
+          "time": "17:04–17:13",
+          "title": "澳門伦敦人 → 艾菲尔铁塔",
+          "kind": "transfer",
+          "from": "londoner",
+          "to": "eiffel",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 930
+        },
+        {
+          "time": "17:13–17:28",
+          "title": "艾菲尔铁塔",
+          "kind": "sight",
+          "placeId": "eiffel",
+          "detail": "看外景，不登塔"
+        },
+        {
+          "time": "17:28–17:51",
+          "title": "艾菲尔铁塔 → 龍環葡韻住宅式博物館",
+          "kind": "transfer",
+          "from": "eiffel",
+          "to": "taipa-houses",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 2417
+        },
+        {
+          "time": "17:51–18:16",
+          "title": "龍環葡韻住宅式博物館",
+          "kind": "sight",
+          "placeId": "taipa-houses",
+          "detail": "周一闭馆；18:30停止入场"
+        },
+        {
+          "time": "18:16–18:21",
+          "title": "龍環葡韻住宅式博物館 → 官也街",
+          "kind": "transfer",
+          "from": "taipa-houses",
+          "to": "cunha",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 559
+        },
+        {
+          "time": "18:21–18:51",
+          "title": "官也街",
+          "kind": "sight",
+          "placeId": "cunha",
+          "detail": "可吃晚餐"
+        },
+        {
+          "time": "18:51–19:02",
+          "title": "官也街 → 澳门威尼斯人",
+          "kind": "transfer",
+          "from": "cunha",
+          "to": "venetian",
+          "mode": "walk",
+          "detail": "步行",
+          "stepsFromPrev": 1216
+        },
+        {
+          "time": "19:02–19:27",
+          "title": "澳门威尼斯人",
+          "kind": "sight",
+          "placeId": "venetian"
+        },
+        {
+          "time": "19:27–20:15",
+          "title": "威尼斯人 → 关闸",
+          "kind": "transit",
+          "detail": "西翼大堂免费发财车威尼斯人→关闸；09:30–22:00，约5–10分钟/班，车程按20–30分钟预留",
+          "transferId": "venetian-gate"
+        },
+        {
+          "time": "20:15–21:05",
+          "title": "过关并走到拱北公交站",
+          "kind": "checkpoint",
+          "detail": "目标20:50–21:05到位，等21:30班"
+        },
+        {
+          "time": "21:30",
+          "title": "回程：拱北 → 西丽 → 大运",
+          "kind": "return",
+          "detail": "最后一班到大运，也停西丽。3位大学城在西丽下车，2位大运继续坐到大运"
+        }
+      ],
+      "evidence": [
+        {
+          "id": "point-list",
+          "title": "地图点",
+          "value": "15个标记：澳门半岛8个、氹仔/路氹7个",
+          "status": "user_confirmed",
+          "source": "Google My Maps",
+          "checked": "2026-12-29"
+        },
+        {
+          "id": "bus-168",
+          "title": "跨境巴士",
+          "value": "06:00 大运→07:00 西丽→约09:00 拱北；¥16.8/人；5人有位",
+          "status": "user_confirmed",
+          "source": "订票页",
+          "checked": "2026-12-29"
+        },
+        {
+          "id": "return-bus",
+          "title": "回程直达末班",
+          "value": "21:30 拱北发车，最后一班到大运，也停西丽",
+          "status": "user_confirmed",
+          "source": "订票页",
+          "checked": "2026-12-29"
+        },
+        {
+          "id": "border",
+          "title": "口岸开放时间",
+          "value": "拱北06:00–次日01:00；青茂、横琴24小时",
+          "status": "verified",
+          "source": "珠海商务；澳门治安警察局",
+          "checked": "2026-12-29"
+        },
+        {
+          "id": "shuttles",
+          "title": "免费发财车",
+          "value": "永利澳门↔永利皇宫09:30–22:00，约15–20分钟/班；威尼斯人西翼→关闸09:30–22:00，约5–10分钟/班；美狮美高梅↔关闸09:00–23:30，约15分钟/班",
+          "status": "verified",
+          "source": "永利、金沙、美高梅官网班表",
+          "checked": "2026-12-29"
+        },
+        {
+          "id": "time-windows",
+          "title": "景点时间窗",
+          "value": "东望洋炮台17:30停止入场；龙环葡韵18:30最后入场；SkyCab周日16:00–22:00、21:40停止入内",
+          "status": "verified",
+          "source": "澳门世界遗产网；文化局；永利皇宫",
+          "checked": "2026-12-29"
+        },
+        {
+          "id": "walking-model",
+          "title": "步数估算",
+          "value": "OSRM步行路线合计约19,000步",
+          "status": "computed",
+          "source": "OpenStreetMap步行路由，每步约0.7米",
+          "checked": "2026-12-29"
+        }
+      ],
+      "gaps": [
+        {
+          "id": "rose-opening",
+          "title": "玫瑰圣母堂是否可入内",
+          "impact": "低",
+          "status": "open",
+          "detail": "维修公告预计完成日已过，但旅游局页面仍显示暂停开放。主线只安排外景，不改变路线。",
+          "blocking": false
+        },
+        {
+          "id": "food-hours",
+          "title": "餐馆当日营业与价格",
+          "impact": "低",
+          "status": "open",
+          "detail": "餐饮候选主要来自近期游记和评价，未取得官方价目和1月3日营业信息；主线不依赖指定餐馆。",
+          "blocking": false
+        }
+      ],
+      "replanRequested": false,
+      "routeModel": {
+        "version": 1,
+        "timezone": "Asia/Macau",
+        "stepMeters": 0.7,
+        "stepsRounding": 100,
+        "walkingSpeedMetersPerMinute": 75,
+        "walkMatrix": {
+          "source": "OSRM routed-foot public table, routing.openstreetmap.de",
+          "checked": "2026-12-30",
+          "ids": [
+            "st-pauls",
+            "rose",
+            "senado",
+            "travessa-amor",
+            "guia-street",
+            "st-lazarus",
+            "guia-fort",
+            "a-ma",
+            "venetian",
+            "londoner",
+            "eiffel",
+            "wynn-palace",
+            "cunha",
+            "taipa-houses",
+            "mgm-cotai",
+            "gate",
+            "wynn-macau",
+            "mgm-macau",
+            "sands",
+            "tower",
+            "grand-lisboa"
+          ],
+          "meters": [
+            [
+              0,
+              355.9,
+              485.8,
+              88.1,
+              848.9,
+              527.6,
+              1470.6,
+              1886.5,
+              6820.4,
+              7358.7,
+              7695.5,
+              7677.1,
+              5969.2,
+              6033.4,
+              7871.1,
+              2986.3,
+              1650.5,
+              2156.7,
+              2484,
+              2474.7,
+              915.5
+            ],
+            [
+              355.9,
+              0,
+              228.3,
+              347.8,
+              707.2,
+              697.3,
+              1437.6,
+              1635.3,
+              6562.9,
+              7101.2,
+              7438,
+              7419.5,
+              5711.6,
+              5775.8,
+              7613.6,
+              3332.2,
+              1456.5,
+              1899.2,
+              2407.5,
+              2217.2,
+              658
+            ],
+            [
+              485.8,
+              228.3,
+              0,
+              477.7,
+              794.8,
+              778.5,
+              1525.1,
+              1452.6,
+              6628.6,
+              7071,
+              7407.8,
+              7389.4,
+              5777.3,
+              5745.7,
+              7583.4,
+              3462.1,
+              1447.7,
+              1814.5,
+              2408.3,
+              2019.1,
+              665.3
+            ],
+            [
+              88.1,
+              347.8,
+              477.7,
+              0,
+              927.7,
+              606.4,
+              1549.3,
+              1878.4,
+              6812.3,
+              7350.6,
+              7687.3,
+              7668.9,
+              5961,
+              6025.2,
+              7862.9,
+              3040.2,
+              1705.9,
+              2148.5,
+              2562.8,
+              2466.6,
+              907.4
+            ],
+            [
+              848.9,
+              707.2,
+              794.8,
+              927.7,
+              0,
+              545.5,
+              1007.1,
+              2117.9,
+              6394.3,
+              6932.6,
+              7269.4,
+              7250.9,
+              5543.1,
+              5607.3,
+              7445,
+              3345.1,
+              801.7,
+              1197.5,
+              1752.7,
+              2511.6,
+              457.1
+            ],
+            [
+              527.6,
+              697.3,
+              778.5,
+              606.4,
+              545.5,
+              0,
+              967.1,
+              2133.9,
+              6939.8,
+              7478.1,
+              7814.9,
+              7796.5,
+              6088.6,
+              6152.8,
+              7990.5,
+              2836.6,
+              1347.2,
+              1743.1,
+              1980.5,
+              2715.8,
+              832.8
+            ],
+            [
+              1470.6,
+              1437.6,
+              1525.1,
+              1549.3,
+              1007.1,
+              967.1,
+              0,
+              2848.3,
+              7224.8,
+              7763.1,
+              8099.9,
+              8081.5,
+              6373.6,
+              6437.8,
+              8275.5,
+              3114.9,
+              1735.6,
+              2143.6,
+              1896.5,
+              3430.1,
+              1407.4
+            ],
+            [
+              1886.5,
+              1635.3,
+              1452.6,
+              1878.4,
+              2117.9,
+              2133.9,
+              2848.3,
+              0,
+              7454.4,
+              7896.8,
+              8233.6,
+              8215.2,
+              6603.1,
+              6571.5,
+              8409.2,
+              4862.8,
+              2539.7,
+              2834.8,
+              3613.2,
+              1466.6,
+              1843.8
+            ],
+            [
+              6820.4,
+              6562.9,
+              6628.6,
+              6812.3,
+              6394.3,
+              6939.8,
+              7224.8,
+              7454.4,
+              0,
+              1400.3,
+              1649.8,
+              2005.3,
+              851.2,
+              801,
+              1958.3,
+              9739.4,
+              6086.9,
+              6382,
+              7160.4,
+              7744.3,
+              5991.5
+            ],
+            [
+              7358.7,
+              7101.2,
+              7071,
+              7350.6,
+              6932.6,
+              7478.1,
+              7763.1,
+              7896.8,
+              1400.3,
+              0,
+              651.3,
+              1219.3,
+              1746,
+              1355,
+              1076.8,
+              10277.7,
+              6625.2,
+              6920.3,
+              7698.7,
+              8186.8,
+              6529.7
+            ],
+            [
+              7695.5,
+              7438,
+              7407.8,
+              7687.3,
+              7269.4,
+              7814.9,
+              8099.9,
+              8233.6,
+              1649.8,
+              651.3,
+              0,
+              1615.5,
+              2082.8,
+              1691.8,
+              1473,
+              10614.5,
+              6962,
+              7257,
+              8035.5,
+              8523.6,
+              6866.5
+            ],
+            [
+              7677.1,
+              7419.5,
+              7389.4,
+              7668.9,
+              7250.9,
+              7796.5,
+              8081.5,
+              8215.2,
+              2005.3,
+              1219.3,
+              1615.5,
+              0,
+              2064.4,
+              1673.4,
+              698.5,
+              10596,
+              6943.6,
+              7238.6,
+              8017.1,
+              8505.2,
+              6848.1
+            ],
+            [
+              5969.2,
+              5711.6,
+              5777.3,
+              5961,
+              5543.1,
+              6088.6,
+              6373.6,
+              6603.1,
+              851.2,
+              1746,
+              2082.8,
+              2064.4,
+              0,
+              391,
+              2258.4,
+              8888.1,
+              5235.7,
+              5530.7,
+              6309.2,
+              6893.1,
+              5140.2
+            ],
+            [
+              6033.4,
+              5775.9,
+              5745.7,
+              6025.2,
+              5607.3,
+              6152.8,
+              6437.8,
+              6571.5,
+              801,
+              1355,
+              1691.8,
+              1673.4,
+              391,
+              0,
+              1867.4,
+              8952.4,
+              5299.9,
+              5594.9,
+              6373.4,
+              6861.5,
+              5204.4
+            ],
+            [
+              7871.1,
+              7613.6,
+              7583.4,
+              7862.9,
+              7445,
+              7990.5,
+              8275.5,
+              8409.2,
+              1958.3,
+              1076.8,
+              1473,
+              698.5,
+              2258.4,
+              1867.4,
+              0,
+              10790.1,
+              7137.6,
+              7432.6,
+              8211.1,
+              8699.2,
+              7042.1
+            ],
+            [
+              2986.3,
+              3332.2,
+              3462.1,
+              3040.2,
+              3345.1,
+              2836.6,
+              3114.9,
+              4862.8,
+              9739.4,
+              10277.7,
+              10614.5,
+              10596,
+              8888.2,
+              8952.4,
+              10790.1,
+              0,
+              4146.8,
+              4542.6,
+              3609,
+              5451,
+              3633.9
+            ],
+            [
+              1650.5,
+              1456.5,
+              1447.7,
+              1705.9,
+              801.7,
+              1347.2,
+              1735.6,
+              2539.7,
+              6086.9,
+              6625.2,
+              6962,
+              6943.6,
+              5235.7,
+              5299.9,
+              7137.6,
+              4146.8,
+              0,
+              419.7,
+              1113.5,
+              2002.1,
+              782.4
+            ],
+            [
+              2156.7,
+              1899.2,
+              1814.5,
+              2148.5,
+              1197.5,
+              1743.1,
+              2143.6,
+              2834.8,
+              6382,
+              6920.3,
+              7257,
+              7238.6,
+              5530.7,
+              5594.9,
+              7432.6,
+              4542.6,
+              419.7,
+              0,
+              1258.3,
+              1573.5,
+              1327.7
+            ],
+            [
+              2484,
+              2407.5,
+              2408.3,
+              2562.8,
+              1752.7,
+              1980.5,
+              1896.5,
+              3613.2,
+              7160.4,
+              7698.7,
+              8035.5,
+              8017.1,
+              6309.2,
+              6373.4,
+              8211.1,
+              3609,
+              1113.5,
+              1258.3,
+              0,
+              2757.8,
+              1743
+            ],
+            [
+              2474.7,
+              2217.2,
+              2019.1,
+              2466.6,
+              2511.6,
+              2715.8,
+              3430.1,
+              1466.6,
+              7744.3,
+              8186.8,
+              8523.6,
+              8505.2,
+              6893.1,
+              6861.5,
+              8699.2,
+              5451,
+              2002.1,
+              1573.5,
+              2757.8,
+              0,
+              2133.8
+            ],
+            [
+              915.5,
+              658,
+              665.3,
+              907.4,
+              457.1,
+              832.8,
+              1407.4,
+              1843.8,
+              5991.5,
+              6529.7,
+              6866.5,
+              6848.1,
+              5140.2,
+              5204.4,
+              7042.1,
+              3633.9,
+              782.4,
+              1327.7,
+              1743,
+              2133.8,
+              0
+            ]
+          ],
+          "durationsSeconds": [
+            [
+              0,
+              284.5,
+              388.3,
+              70.3,
+              678.9,
+              422.1,
+              1176.6,
+              1509.3,
+              5459.7,
+              5890.5,
+              6163.8,
+              6145.2,
+              4778.9,
+              4830.1,
+              6300.2,
+              2395.7,
+              1321.9,
+              1729.3,
+              1987.1,
+              1987.4,
+              732.2
+            ],
+            [
+              284.5,
+              0,
+              182.4,
+              278.2,
+              565.9,
+              557.7,
+              1150.4,
+              1308.3,
+              5253.8,
+              5684.6,
+              5957.9,
+              5939.3,
+              4573,
+              4624.2,
+              6094.3,
+              2672.4,
+              1166.7,
+              1523.4,
+              1925.6,
+              1781.5,
+              526.3
+            ],
+            [
+              388.3,
+              182.4,
+              0,
+              382,
+              635.9,
+              622.8,
+              1220.4,
+              1164.6,
+              5304.2,
+              5658.2,
+              5931.5,
+              5912.9,
+              4623.4,
+              4597.8,
+              6067.9,
+              2776.2,
+              1159.7,
+              1457.7,
+              1926.3,
+              1623.1,
+              532.2
+            ],
+            [
+              70.3,
+              278.2,
+              382,
+              0,
+              742,
+              485.2,
+              1239.7,
+              1503,
+              5453.4,
+              5884.2,
+              6157.5,
+              6138.9,
+              4772.6,
+              4823.8,
+              6293.9,
+              2438.9,
+              1366.3,
+              1723,
+              2050.2,
+              1981.1,
+              725.9
+            ],
+            [
+              678.9,
+              565.9,
+              635.9,
+              742,
+              0,
+              436.5,
+              806,
+              1694.8,
+              5114.9,
+              5545.7,
+              5819,
+              5800.4,
+              4434.1,
+              4485.3,
+              5955.4,
+              2679.6,
+              643,
+              959.8,
+              1401.9,
+              2023.7,
+              366.2
+            ],
+            [
+              422.1,
+              557.7,
+              622.8,
+              485.2,
+              436.5,
+              0,
+              774.2,
+              1707.5,
+              5551.4,
+              5982.2,
+              6255.5,
+              6236.9,
+              4870.6,
+              4921.8,
+              6391.9,
+              2272.7,
+              1079.5,
+              1396.3,
+              1584.7,
+              2180.7,
+              667.8
+            ],
+            [
+              1176.6,
+              1150.4,
+              1220.4,
+              1239.7,
+              806,
+              774.2,
+              0,
+              2279.3,
+              5779.5,
+              6210.3,
+              6483.6,
+              6465,
+              5098.7,
+              5149.9,
+              6620,
+              2502.1,
+              1389,
+              1715.3,
+              1518.2,
+              2752.5,
+              1126.6
+            ],
+            [
+              1509.3,
+              1308.3,
+              1164.6,
+              1503,
+              1694.8,
+              1707.5,
+              2279.3,
+              0,
+              5968.9,
+              6322.9,
+              6596.2,
+              6577.6,
+              5288.1,
+              5262.5,
+              6732.6,
+              3897.2,
+              2038.2,
+              2274.4,
+              2896.8,
+              1173.4,
+              1489.2
+            ],
+            [
+              5459.7,
+              5253.8,
+              5304.2,
+              5453.4,
+              5114.9,
+              5551.4,
+              5779.5,
+              5968.9,
+              0,
+              1124,
+              1319.7,
+              1604,
+              680.8,
+              641,
+              1570.5,
+              7794.5,
+              4869.2,
+              5105.4,
+              5727.8,
+              6200.6,
+              4794.7
+            ],
+            [
+              5890.5,
+              5684.6,
+              5658.2,
+              5884.2,
+              5545.7,
+              5982.2,
+              6210.3,
+              6322.9,
+              1124,
+              0,
+              523,
+              975.5,
+              1396.8,
+              1083.9,
+              861.5,
+              8225.3,
+              5300,
+              5536.2,
+              6158.6,
+              6554.6,
+              5225.5
+            ],
+            [
+              6163.8,
+              5957.9,
+              5931.5,
+              6157.5,
+              5819,
+              6255.5,
+              6483.6,
+              6596.2,
+              1319.7,
+              523,
+              0,
+              1296.4,
+              1670.1,
+              1357.2,
+              1182.4,
+              8498.6,
+              5573.3,
+              5809.5,
+              6431.9,
+              6827.9,
+              5498.8
+            ],
+            [
+              6145.2,
+              5939.3,
+              5912.9,
+              6138.9,
+              5800.4,
+              6236.9,
+              6465,
+              6577.6,
+              1604,
+              975.5,
+              1296.4,
+              0,
+              1651.5,
+              1338.6,
+              558.8,
+              8480,
+              5554.7,
+              5790.9,
+              6413.3,
+              6809.3,
+              5480.2
+            ],
+            [
+              4778.9,
+              4573,
+              4623.4,
+              4772.6,
+              4434.1,
+              4870.6,
+              5098.7,
+              5288.1,
+              680.8,
+              1396.8,
+              1670.1,
+              1651.5,
+              0,
+              312.9,
+              1806.5,
+              7113.7,
+              4188.4,
+              4424.6,
+              5047,
+              5519.8,
+              4113.9
+            ],
+            [
+              4830.1,
+              4624.2,
+              4597.8,
+              4823.8,
+              4485.3,
+              4921.8,
+              5149.9,
+              5262.5,
+              641,
+              1083.9,
+              1357.2,
+              1338.6,
+              312.9,
+              0,
+              1493.6,
+              7164.9,
+              4239.6,
+              4475.8,
+              5098.2,
+              5494.2,
+              4165.1
+            ],
+            [
+              6300.2,
+              6094.3,
+              6067.9,
+              6293.9,
+              5955.4,
+              6391.9,
+              6620,
+              6732.6,
+              1570.5,
+              861.5,
+              1182.4,
+              558.8,
+              1806.5,
+              1493.6,
+              0,
+              8635,
+              5709.7,
+              5945.9,
+              6568.3,
+              6964.3,
+              5635.2
+            ],
+            [
+              2395.7,
+              2672.4,
+              2776.2,
+              2438.9,
+              2679.6,
+              2272.7,
+              2502.1,
+              3897.2,
+              7794.5,
+              8225.3,
+              8498.6,
+              8480,
+              7113.7,
+              7164.9,
+              8635,
+              0,
+              3322.6,
+              3639.4,
+              2896.6,
+              4375.3,
+              2912.8
+            ],
+            [
+              1321.9,
+              1166.7,
+              1159.7,
+              1366.3,
+              643,
+              1079.5,
+              1389,
+              2038.2,
+              4869.2,
+              5300,
+              5573.3,
+              5554.7,
+              4188.4,
+              4239.6,
+              5709.7,
+              3322.6,
+              0,
+              335.8,
+              890.7,
+              1601.5,
+              627.5
+            ],
+            [
+              1729.3,
+              1523.4,
+              1457.7,
+              1723,
+              959.8,
+              1396.3,
+              1715.3,
+              2274.4,
+              5105.4,
+              5536.2,
+              5809.5,
+              5790.9,
+              4424.6,
+              4475.8,
+              5945.9,
+              3639.4,
+              335.8,
+              0,
+              1006.6,
+              1259.2,
+              1064.3
+            ],
+            [
+              1987.1,
+              1925.6,
+              1926.3,
+              2050.2,
+              1401.9,
+              1584.7,
+              1518.2,
+              2896.8,
+              5727.8,
+              6158.6,
+              6431.9,
+              6413.3,
+              5047,
+              5098.2,
+              6568.3,
+              2896.6,
+              890.7,
+              1006.6,
+              0,
+              2208.2,
+              1394.1
+            ],
+            [
+              1987.4,
+              1781.5,
+              1623.1,
+              1981.1,
+              2023.7,
+              2180.7,
+              2752.5,
+              1173.4,
+              6200.6,
+              6554.6,
+              6827.9,
+              6809.3,
+              5519.8,
+              5494.2,
+              6964.3,
+              4375.3,
+              1601.5,
+              1259.2,
+              2208.2,
+              0,
+              1720.9
+            ],
+            [
+              732.2,
+              526.3,
+              532.2,
+              725.9,
+              366.2,
+              667.8,
+              1126.6,
+              1489.2,
+              4794.7,
+              5225.5,
+              5498.8,
+              5480.2,
+              4113.9,
+              4165.1,
+              5635.2,
+              2912.8,
+              627.5,
+              1064.3,
+              1394.1,
+              1720.9,
+              0
+            ]
+          ]
+        },
+        "places": {
+          "a-ma": {
+            "name": "媽閣廟",
+            "zone": "澳门半岛",
+            "visitMinutes": 20,
+            "window": {
+              "opens": "07:00",
+              "closes": "18:00"
+            },
+            "note": "游览20分钟",
+            "lat": 22.186109,
+            "lon": 113.531267
+          },
+          "senado": {
+            "name": "议事亭前地＋简餐",
+            "zone": "澳门半岛",
+            "visitMinutes": 45,
+            "note": "游览15分钟＋简餐30分钟",
+            "lat": 22.193827,
+            "lon": 113.53999
+          },
+          "rose": {
+            "name": "澳門玫瑰聖母堂",
+            "zone": "澳门半岛",
+            "visitMinutes": 15,
+            "note": "仅安排外景；是否可入内以当天为准",
+            "lat": 22.194842,
+            "lon": 113.540364
+          },
+          "travessa-amor": {
+            "name": "恋爱巷",
+            "zone": "澳门半岛",
+            "visitMinutes": 10,
+            "lat": 22.197321,
+            "lon": 113.540636
+          },
+          "st-pauls": {
+            "name": "大三巴牌坊",
+            "zone": "澳门半岛",
+            "visitMinutes": 25,
+            "note": "牌坊外景；遗址与博物馆按开放时间",
+            "lat": 22.197457,
+            "lon": 113.5408602
+          },
+          "st-lazarus": {
+            "name": "疯堂斜巷",
+            "zone": "澳门半岛",
+            "visitMinutes": 15,
+            "lat": 22.197056,
+            "lon": 113.544922
+          },
+          "guia-fort": {
+            "name": "东望洋炮台与灯塔",
+            "zone": "澳门半岛",
+            "visitMinutes": 30,
+            "window": {
+              "opens": "09:00",
+              "closes": "18:00",
+              "lastEntry": "17:30"
+            },
+            "note": "17:30停止入场；灯塔不对外开放",
+            "lat": 22.19654,
+            "lon": 113.549693
+          },
+          "guia-street": {
+            "name": "东望洋新街",
+            "zone": "澳门半岛",
+            "visitMinutes": 15,
+            "note": "街拍点",
+            "lat": 22.19352,
+            "lon": 113.545164
+          },
+          "wynn-palace": {
+            "name": "永利皇宮",
+            "zone": "氹仔/路氹",
+            "visitMinutes": 15,
+            "note": "大堂、外景、表演湖；不排队坐SkyCab",
+            "lat": 22.148099,
+            "lon": 113.571403
+          },
+          "mgm-cotai": {
+            "name": "美狮美高梅",
+            "zone": "氹仔/路氹",
+            "visitMinutes": 20,
+            "note": "可看《光之境》免费展",
+            "lat": 22.145555,
+            "lon": 113.568219
+          },
+          "londoner": {
+            "name": "澳門伦敦人",
+            "zone": "氹仔/路氹",
+            "visitMinutes": 20,
+            "lat": 22.1456,
+            "lon": 113.565572
+          },
+          "eiffel": {
+            "name": "艾菲尔铁塔",
+            "zone": "氹仔/路氹",
+            "visitMinutes": 15,
+            "note": "看外景，不登塔",
+            "lat": 22.143569,
+            "lon": 113.56283
+          },
+          "taipa-houses": {
+            "name": "龍環葡韻住宅式博物館",
+            "zone": "氹仔/路氹",
+            "visitMinutes": 25,
+            "window": {
+              "opens": "10:00",
+              "closes": "19:00",
+              "lastEntry": "18:30",
+              "closedWeekdays": [
+                1
+              ]
+            },
+            "note": "周一闭馆；18:30停止入场",
+            "lat": 22.153941,
+            "lon": 113.559734
+          },
+          "cunha": {
+            "name": "官也街",
+            "zone": "氹仔/路氹",
+            "visitMinutes": 30,
+            "note": "可吃晚餐",
+            "lat": 22.153585,
+            "lon": 113.556974
+          },
+          "venetian": {
+            "name": "澳门威尼斯人",
+            "zone": "氹仔/路氹",
+            "visitMinutes": 25,
+            "lat": 22.1482,
+            "lon": 113.560472
+          }
+        },
+        "depots": {
+          "gate": {
+            "name": "关闸",
+            "lat": 22.216459,
+            "lon": 113.54903
+          },
+          "wynn-macau": {
+            "name": "永利澳门",
+            "lat": 22.188028,
+            "lon": 113.547418
+          }
+        },
+        "stages": [
+          {
+            "id": "peninsula",
+            "label": "澳门半岛",
+            "entryNode": "wynn-macau",
+            "startAt": "10:30",
+            "exitNode": "wynn-macau",
+            "places": [
+              "a-ma",
+              "senado",
+              "rose",
+              "travessa-amor",
+              "st-pauls",
+              "st-lazarus",
+              "guia-fort",
+              "guia-street"
+            ]
+          },
+          {
+            "id": "cotai",
+            "label": "路氹/氹仔",
+            "entryNode": "wynn-palace",
+            "entryPlaceId": "wynn-palace",
+            "endPlaceId": "venetian",
+            "startAt": "15:46",
+            "places": [
+              "wynn-palace",
+              "mgm-cotai",
+              "londoner",
+              "eiffel",
+              "taipa-houses",
+              "cunha",
+              "venetian"
+            ]
+          }
+        ],
+        "transfers": [
+          {
+            "id": "gate-wynn",
+            "from": "gate",
+            "to": "wynn-macau",
+            "depart": "09:50",
+            "arrive": "10:30",
+            "title": "关闸 → 永利澳门",
+            "kind": "transit",
+            "detail": "免费发财车关闸→永利澳门；09:00–23:30，约10–20分钟/班，车程按30分钟预留"
+          },
+          {
+            "id": "wynn-palace",
+            "from": "wynn-macau",
+            "to": "wynn-palace",
+            "depart": "15:11",
+            "arrive": "15:46",
+            "title": "永利澳门 → 永利皇宫",
+            "kind": "transit",
+            "detail": "免费发财车永利澳门→永利皇宫；约15–20分钟/班，车程约25分钟"
+          },
+          {
+            "id": "venetian-gate",
+            "from": "venetian",
+            "to": "gate",
+            "depart": "19:27",
+            "arrive": "20:15",
+            "title": "威尼斯人 → 关闸",
+            "kind": "transit",
+            "detail": "西翼大堂免费发财车威尼斯人→关闸；09:30–22:00，约5–10分钟/班，车程按20–30分钟预留"
+          }
+        ],
+        "journey": [
+          {
+            "type": "transfer",
+            "ref": "gate-wynn"
+          },
+          {
+            "type": "stage",
+            "ref": "peninsula"
+          },
+          {
+            "type": "transfer",
+            "ref": "wynn-palace"
+          },
+          {
+            "type": "stage",
+            "ref": "cotai"
+          },
+          {
+            "type": "transfer",
+            "ref": "venetian-gate"
+          }
+        ],
+        "variants": [
+          {
+            "id": "A",
+            "name": "极限省钱",
+            "recommended": true,
+            "allowedModes": [
+              "walk"
+            ],
+            "objectives": [
+              "localTransportCost",
+              "totalSteps",
+              "totalMinutes"
+            ],
+            "summary": "澳门境内只用免费接驳和步行，不排队坐永利皇宫SkyCab，把时间留给赶21:30直达大运的返程。",
+            "tradeoffs": [
+              "餐饮、共享单车和付费体验另计"
+            ],
+            "maxLocalTransport": 0
+          },
+          {
+            "id": "B",
+            "name": "少走一档",
+            "recommended": false,
+            "allowedModes": [
+              "walk",
+              "bus"
+            ],
+            "objectives": [
+              "totalSteps",
+              "localTransportCost",
+              "totalMinutes"
+            ],
+            "summary": "在省钱的基础上允许付费巴士，减少步行消耗，同样要赶上21:30直达大运的返程。",
+            "tradeoffs": [
+              "付费路段按规划假设计费，出行前需核实当天线路与票价"
+            ],
+            "maxLocalTransport": 12
+          }
+        ],
+        "legAlternatives": {
+          "wynn-macau>a-ma": [
+            {
+              "mode": "bus",
+              "label": "10路巴士",
+              "steps": 0,
+              "kind": "transit",
+              "costLocal": 6
+            }
+          ],
+          "a-ma>senado": [
+            {
+              "mode": "bus",
+              "label": "10路巴士",
+              "steps": 0,
+              "kind": "transit",
+              "costLocal": 6
+            }
+          ]
+        },
+        "pricing": {
+          "travelers": 5,
+          "intercityCnyPerPerson": 33.6,
+          "localCurrency": "MOP",
+          "localToCny": 0.83,
+          "ticketsCnyPerPerson": 0
+        },
+        "before": [
+          {
+            "time": "05:50",
+            "title": "大运地铁6号/14b出口集合",
+            "kind": "departure",
+            "detail": "2位大运同学在此候车"
+          },
+          {
+            "time": "06:00",
+            "title": "大运 → 西丽 → 拱北",
+            "kind": "transit",
+            "detail": "07:00到西丽上人，约09:00到拱北公交站；¥16.8/人"
+          },
+          {
+            "time": "06:30左右",
+            "title": "大学城 → 西丽B出口",
+            "kind": "transfer",
+            "detail": "3位同学骑共享单车，06:50前到上车点"
+          },
+          {
+            "time": "09:00–09:50",
+            "title": "拱北口岸过关",
+            "kind": "checkpoint",
+            "detail": "步行到口岸并出澳门，预留50分钟"
+          }
+        ],
+        "after": [
+          {
+            "time": "20:15–21:05",
+            "title": "过关并走到拱北公交站",
+            "kind": "checkpoint",
+            "detail": "目标20:50–21:05到位，等21:30班"
+          },
+          {
+            "time": "21:30",
+            "title": "回程：拱北 → 西丽 → 大运",
+            "kind": "return",
+            "detail": "最后一班到大运，也停西丽。3位大学城在西丽下车，2位大运继续坐到大运"
+          }
+        ]
+      },
+      "solver": {
+        "status": "solved",
+        "solvedAt": "2026-12-30T10:08:45.622Z",
+        "modelVersion": 1,
+        "reports": [
+          {
+            "id": "A",
+            "name": "极限省钱",
+            "feasible": true,
+            "points": 15,
+            "steps": 19000,
+            "stepsExact": 19030,
+            "localTransportCost": 0,
+            "costCnyPerPerson": 33.6,
+            "paidLegs": 0
+          },
+          {
+            "id": "B",
+            "name": "少走一档",
+            "feasible": true,
+            "points": 15,
+            "steps": 13300,
+            "stepsExact": 13327,
+            "localTransportCost": 12,
+            "costCnyPerPerson": 43.6,
+            "paidLegs": 2
+          }
+        ]
+      }
+    }
+  ]
+}

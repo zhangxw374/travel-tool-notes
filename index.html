@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>行旅 · 工具手记</title>
+  <meta name="description" content="行旅 · 工具手记：可管理多趟旅行、查看来源与缺口、在浏览器内运行确定性路线求解的旅行工作台。">
+  <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
+  <link rel="stylesheet" href="./assets/base.css">
+  <link rel="stylesheet" href="./assets/site.css">
+</head>
+<body>
+  <div id="app">
+    <div class="tp-root">
+      <div class="tp-shell">
+        <div class="tp-loading">正在翻开手记…</div>
+      </div>
+    </div>
+  </div>
+
+  <dialog id="new-trip-dialog" class="sheet" aria-labelledby="new-trip-title">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <div>
+          <div class="sheet-kicker">NEW TRIP</div>
+          <h2 id="new-trip-title" class="sheet-title">新建一趟旅行</h2>
+        </div>
+        <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
+      </div>
+      <p class="sheet-intro">只建立一张空白的行程档案，不会复制或继承现有行程的日期、同行者、证据和路线。之后的路线模型可以从 AI 或 JSON 导入。</p>
+      <form id="new-trip-form">
+        <label class="web-field">
+          <span>行程名称</span>
+          <input id="new-trip-title-input" name="title" maxlength="80" autocomplete="off" required placeholder="例如：成都周末" autofocus>
+        </label>
+        <div class="web-form-grid">
+          <label class="web-field">
+            <span>目的地</span>
+            <input id="new-trip-destination-input" name="destination" maxlength="80" autocomplete="off" placeholder="例如：成都">
+          </label>
+          <label class="web-field">
+            <span>日期</span>
+            <input id="new-trip-date-input" name="date" type="date" required>
+          </label>
+        </div>
+        <label class="web-field">
+          <span>同行与起点</span>
+          <textarea id="new-trip-travelers-input" name="travelers" rows="2" placeholder="例如：2 人，从上海站出发"></textarea>
+        </label>
+        <label class="web-field">
+          <span>偏好与约束</span>
+          <textarea id="new-trip-preferences-input" name="preferences" rows="3" placeholder="例如：预算每人 500 元；不想爬山；至少 1 人不吃辣"></textarea>
+        </label>
+        <p id="new-trip-error" class="web-form-error" role="alert"></p>
+        <div class="sheet-actions">
+          <button type="button" class="web-btn" data-close>取消</button>
+          <button type="submit" class="web-btn web-btn-primary">创建空白行程</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="import-dialog" class="sheet" aria-labelledby="import-title">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <div>
+          <div class="sheet-kicker">LOCAL DATA</div>
+          <h2 id="import-title" class="sheet-title">导入行程</h2>
+        </div>
+        <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
+      </div>
+      <p class="sheet-intro">读取本机文件，或直接粘贴 JSON。导入会与当前浏览器里的行程合并，同 id 的行程会被覆盖。</p>
+      <form id="import-form">
+        <input id="import-file" class="web-import-file" type="file" accept=".json,application/json" aria-label="选择 JSON 文件">
+        <p class="web-import-hint">支持：本页面导出的完整文件、单趟 Trip；或者只包含 routeModel 的路线模型 JSON（会应用到当前行程，其他条件不变）。</p>
+        <label class="web-field">
+          <span>JSON 内容</span>
+          <textarea id="import-text" class="web-import-text" spellcheck="false" placeholder="在这里粘贴 JSON…"></textarea>
+        </label>
+        <p id="import-error" class="web-form-error" role="alert"></p>
+        <div class="sheet-actions">
+          <button type="button" class="web-btn" data-close>取消</button>
+          <button type="submit" class="web-btn web-btn-primary">导入并合并</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <noscript>这个页面需要 JavaScript 来显示行程并重新运行求解器。</noscript>
+  <script type="module" src="./assets/app.js"></script>
+  <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes"}</script>
+</body>
+</html>

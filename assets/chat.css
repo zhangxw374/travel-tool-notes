@@ -339,6 +339,14 @@ body {
   background: color-mix(in srgb, var(--tp-surface) 60%, transparent);
 }
 
+.chat-side-action.is-configured {
+  color: var(--tp-brass);
+}
+
+.chat-side-action.is-missing {
+  color: var(--tp-clay);
+}
+
 .chat-storage {
   display: inline-flex;
   align-items: center;
@@ -555,6 +563,61 @@ body {
   min-width: 0;
 }
 
+.chat-message-meta {
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--tp-muted);
+  font-size: 10px;
+  line-height: 1.6;
+  letter-spacing: 0.03em;
+}
+
+.chat-typing-text {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--tp-muted);
+  font-size: 13px;
+}
+
+.chat-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chat-typing-dots i {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--tp-muted);
+  animation: chat-typing-pulse 1.1s ease-in-out infinite;
+}
+
+.chat-typing-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.chat-typing-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes chat-typing-pulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
 /* Result artifact inside the latest assistant reply */
 
 .chat-result-card {
@@ -740,6 +803,13 @@ body {
   opacity: 0.72;
 }
 
+.chat-composer textarea:disabled {
+  color: var(--tp-muted);
+  -webkit-text-fill-color: var(--tp-muted);
+  cursor: progress;
+  opacity: 0.85;
+}
+
 .chat-composer-bar {
   display: flex;
   align-items: center;
@@ -749,24 +819,59 @@ body {
 }
 
 .chat-mode {
+  appearance: none;
   display: inline-flex;
   align-items: center;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
   color: var(--tp-muted);
+  background: transparent;
+  border: 0;
   font-size: 10px;
   line-height: 1.5;
   letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-mode:hover {
+  color: var(--tp-ink);
+}
+
+.chat-mode:hover .chat-mode-dot {
+  background: var(--tp-brass);
+  opacity: 1;
+}
+
+.chat-mode-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .chat-mode-dot {
   display: inline-block;
+  flex: 0 0 auto;
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: var(--tp-muted);
   opacity: 0.65;
+}
+
+.chat-mode-dot.is-online {
+  background: var(--tp-jade);
+  opacity: 1;
+}
+
+.chat-mode-dot.is-missing {
+  background: var(--tp-clay);
+  opacity: 1;
 }
 
 .chat-quick {
@@ -793,10 +898,15 @@ body {
   transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
 }
 
-.chat-quick-button:hover {
+.chat-quick-button:hover:not(:disabled) {
   color: var(--tp-brass);
   background: color-mix(in srgb, var(--tp-brass) 7%, transparent);
   border-color: color-mix(in srgb, var(--tp-brass) 45%, var(--tp-line));
+}
+
+.chat-quick-button:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 .chat-send {
@@ -1138,5 +1248,173 @@ body {
 
   .chat-disclaimer {
     font-size: 9.5px;
+  }
+}
+
+/* Model settings dialog */
+
+dialog.sheet.sheet-wide {
+  width: min(94vw, 680px);
+}
+
+.web-field select {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 38px;
+  padding: 9px 11px;
+  color: var(--dsw-alias-label-primary);
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 72%, transparent);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 3px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+#model-dialog [hidden] {
+  display: none !important;
+}
+
+.model-hint {
+  margin: -6px 0 14px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 1.75;
+}
+
+.model-hint:empty {
+  display: none;
+}
+
+.model-model-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.model-model-row .model-model-field {
+  flex: 1 1 220px;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.model-list-button {
+  flex: 0 0 auto;
+  min-height: 38px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.model-key-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.model-key-row input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.model-key-row .web-btn {
+  flex: 0 0 auto;
+  padding-right: 12px;
+  padding-left: 12px;
+}
+
+.model-check.web-field {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 13px;
+  cursor: pointer;
+}
+
+.model-check input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 3px 0 0;
+  padding: 0;
+  accent-color: var(--dsw-alias-label-primary);
+}
+
+.model-check.web-field > span {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.7;
+  letter-spacing: 0;
+}
+
+.model-security {
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  color: var(--dsw-alias-label-secondary);
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 70%, transparent);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-left: 3px solid var(--dsw-alias-label-secondary);
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 1.75;
+}
+
+.model-status {
+  margin: 10px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.model-status:empty {
+  display: none;
+}
+
+.model-status[data-tone="error"] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.model-status[data-tone="ok"] {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.model-actions {
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.model-actions-main {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.model-actions .web-btn {
+  white-space: nowrap;
+}
+
+#model-dialog .web-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+@media (max-width: 600px) {
+  .model-actions {
+    align-items: stretch;
+  }
+
+  .model-actions-main {
+    justify-content: flex-start;
+  }
+
+  .model-key-row .web-btn {
+    padding-right: 10px;
+    padding-left: 10px;
   }
 }

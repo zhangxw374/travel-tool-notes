@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>行旅 · 工具手记</title>
-  <meta name="description" content="行旅 · 工具手记：以对话列表管理多趟旅行，查看方案、行程、证据与缺口，并在浏览器内运行确定性路线求解。">
+  <meta name="description" content="行旅 · 工具手记：以对话列表管理多趟旅行，查看方案、行程、证据与缺口，在浏览器内运行确定性路线求解，并可接入自己的大模型 API Key。">
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
@@ -90,7 +90,73 @@
     </div>
   </dialog>
 
-  <noscript>这个页面需要 JavaScript 来显示行程并重新运行求解器。</noscript>
+  <dialog id="model-dialog" class="sheet sheet-wide" aria-labelledby="model-title">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <div>
+          <div class="sheet-kicker">MODEL SETTINGS</div>
+          <h2 id="model-title" class="sheet-title">模型设置</h2>
+        </div>
+        <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
+      </div>
+      <p class="sheet-intro">填入自己的大模型 API Key，让右侧输入框里的普通问题由真实模型回答。本地指令仍然有效；模型回复不会自动修改行程或运行求解器。</p>
+      <form id="model-form">
+        <div class="web-form-grid">
+          <label class="web-field">
+            <span>服务商</span>
+            <select id="model-provider" name="provider"></select>
+          </label>
+          <label class="web-field">
+            <span>接口协议</span>
+            <select id="model-protocol" name="protocol"></select>
+          </label>
+        </div>
+        <label class="web-field">
+          <span>Base URL</span>
+          <input id="model-base-url" name="baseUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1">
+        </label>
+        <p class="model-hint" id="model-hint"></p>
+        <div class="model-model-row">
+          <label class="web-field model-model-field">
+            <span id="model-field-label">模型名</span>
+            <input id="model-name" name="model" type="text" autocomplete="off" spellcheck="false" placeholder="输入模型名，或先获取模型列表">
+          </label>
+          <button type="button" class="web-btn model-list-button" id="fetch-models-btn">获取模型列表</button>
+        </div>
+        <label class="web-field" id="model-picker-field" hidden>
+          <span>可用模型</span>
+          <select id="model-picker"></select>
+        </label>
+        <label class="web-field">
+          <span>API Key</span>
+          <div class="model-key-row">
+            <input id="model-api-key" name="apiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴你的 API Key，本地接口可留空">
+            <button type="button" class="web-btn" id="toggle-model-key" aria-controls="model-api-key" aria-pressed="false">显示</button>
+          </div>
+        </label>
+        <label class="web-field" id="model-version-field" hidden>
+          <span>Azure API 版本</span>
+          <input id="model-api-version" name="apiVersion" type="text" autocomplete="off" spellcheck="false" placeholder="2024-10-21">
+        </label>
+        <label class="web-field model-check">
+          <input id="model-remember" name="rememberKey" type="checkbox" checked>
+          <span>在此浏览器记住 API Key（下次打开可直接使用）</span>
+        </label>
+        <p class="model-security">API Key 只保存在当前浏览器，不会发送到本站服务器，也不会写入行程导出文件；模型请求会从浏览器直接发往你填写的 Base URL。本页脚本和浏览器扩展理论上可以读取本机保存的密钥，请使用限额、可随时撤销的 Key，并避免在共享电脑上勾选「记住」。浏览器直连还要求服务商允许跨域（CORS）；「测试连接」会发送一条极小的真实请求，可能产生少量模型费用。</p>
+        <p id="model-status" class="model-status" role="status" aria-live="polite"></p>
+        <div class="sheet-actions model-actions">
+          <button type="button" class="web-btn" id="model-clear-btn">清除配置</button>
+          <div class="model-actions-main">
+            <button type="button" class="web-btn" id="test-model-btn" title="发送一条极小的真实请求，可能产生少量模型费用">测试连接</button>
+            <button type="button" class="web-btn" data-close>取消</button>
+            <button type="submit" class="web-btn web-btn-primary">保存</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <noscript>这个页面需要 JavaScript 来显示行程、运行求解器并连接模型。</noscript>
   <script type="module" src="./assets/app.js"></script>
   <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes"}</script>
 </body>

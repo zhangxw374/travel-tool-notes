@@ -38,7 +38,10 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
 let workspace = null;
 let selectedTripId = null;
 let activeTab = 'plans';
-let feedback = null;
+let sidebarQuery = '';
+let sidebarOpen = typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 901px)').matches : true;
+let drafts = {};
+let toastTimer = null;
 let storageOK = probeStorage();
 
 function probeStorage() {
@@ -73,6 +76,10 @@ function isMacauTrip(trip) {
   return /澳门|澳門|macau/i.test(`${trip?.id || ''} ${trip?.destination || ''} ${trip?.title || ''}`);
 }
 
+function isNarrow() {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 900px)').matches;
+}
+
 const COMPASS_MARK = `
 <svg class="tp-compass" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
   <circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-width="1.4"/>
@@ -98,6 +105,45 @@ const BORDER_GATE = `
   </svg>
 </div>`;
 
+const PANEL_ICON = `
+<svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true" focusable="false">
+  <rect x="3" y="4.5" width="18" height="15" rx="2" stroke="currentColor" stroke-width="1.4"/>
+  <path d="M9 4.5v15" stroke="currentColor" stroke-width="1.4"/>
+  <path d="M5.3 8.6h1.4M5.3 11.5h1.4M5.3 14.4h1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+</svg>`;
+
+const PLUS_ICON = `
+<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
+  <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+</svg>`;
+
+const SEARCH_ICON = `
+<svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true" focusable="false">
+  <circle cx="10.7" cy="10.7" r="6.2" stroke="currentColor" stroke-width="1.5"/>
+  <path d="m15.4 15.4 4.1 4.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+</svg>`;
+
+const CHAT_ICON = `
+<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
+  <path d="M5.3 6.4h13.4v8.9h-7.2l-3.8 3.1v-3.1H5.3z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+  <path d="M8.4 9.6h7.2M8.4 12.2h4.8" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" opacity="0.7"/>
+</svg>`;
+
+const SEND_ICON = `
+<svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true" focusable="false">
+  <path d="M12 19V5M6.4 10.6 12 5l5.6 5.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+const IMPORT_ICON = `
+<svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+  <path d="M12 4v10M8.2 11.1 12 15l3.8-3.9M5 19h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+const EXPORT_ICON = `
+<svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+  <path d="M12 15V5M8.2 8.9 12 5l3.8 3.9M5 19h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
 function eggTartSvg(size = 22) {
   return `
 <svg viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true" focusable="false">
@@ -120,7 +166,7 @@ function normalizeTrip(raw) {
   const trip = { ...raw, id, title, date };
   trip.summary = typeof raw.summary === 'string' ? raw.summary : '';
   trip.destination = typeof raw.destination === 'string' ? raw.destination : '';
-  for (const key of ['plans', 'itinerary', 'evidence', 'gaps', 'constraints']) {
+  for (const key of ['plans', 'itinerary', 'evidence', 'gaps', 'constraints', 'chat']) {
     if (!Array.isArray(raw[key])) trip[key] = [];
     else trip[key] = raw[key].filter((item) => item && typeof item === 'object');
   }
@@ -169,12 +215,17 @@ function persistState() {
   }
 }
 
-function committedFeedback(tone, text) {
-  const saved = persistState();
-  return {
-    tone,
-    text: saved ? text : `${text} 当前浏览器无法本地保存，刷新后会丢失改动。`,
-  };
+function showToast(text, tone = 'info') {
+  const root = document.getElementById('toast-root');
+  if (!root) return;
+  root.textContent = text;
+  root.classList.toggle('is-error', tone === 'error');
+  root.classList.add('is-visible');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    root.classList.remove('is-visible');
+    root.classList.remove('is-error');
+  }, 4200);
 }
 
 function currentTrip() {
@@ -182,27 +233,81 @@ function currentTrip() {
   return workspace.trips.find((trip) => trip.id === selectedTripId) || workspace.trips[0] || null;
 }
 
-function deriveStatus(trip) {
-  if (!trip.routeModel) return { code: 'unmodelled', text: '还没有路线模型；导入模型或完整行程后可重新求解。' };
-  if (trip.replanRequested) return { code: 'stale', text: '有新信息或模型改动，等待重新求解。' };
-  if (trip.solver?.status === 'infeasible') return { code: 'infeasible', text: '上一次求解没有可行方案，等待调整模型。' };
-  if (!Array.isArray(trip.plans) || trip.plans.length === 0) return { code: 'ready', text: '路线模型已就绪，点「重新求解」生成方案。' };
-  return { code: 'solved', text: '模型已求解；改动只保存在本机浏览器。' };
+function addChatMessage(trip, role, text) {
+  if (!Array.isArray(trip.chat)) trip.chat = [];
+  const now = new Date().toISOString();
+  trip.chat.push({
+    id: `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    role,
+    text: String(text || ''),
+    time: now,
+  });
+  trip.updatedAt = now;
 }
 
-function renderFeedback() {
-  if (!feedback) return '<div id="web-feedback"></div>';
-  const tone = feedback.tone;
-  const cls = tone === 'error' ? 'tp-ai-error' : tone === 'ok' ? 'tp-ai-status' : 'tp-ai-status web-info';
-  const role = tone === 'error' ? 'alert' : 'status';
-  return `<div id="web-feedback" class="${cls}" role="${role}">${esc(feedback.text)}</div>`;
+function timestampOf(trip) {
+  const value = Date.parse(trip?.updatedAt || '');
+  return Number.isFinite(value) ? value : 0;
+}
+
+function dayGroup(updatedAt) {
+  const time = Date.parse(updatedAt || '');
+  if (!Number.isFinite(time)) return '更早';
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (time >= today) return '今天';
+  if (time >= today - 24 * 60 * 60 * 1000) return '昨天';
+  if (time >= today - 7 * 24 * 60 * 60 * 1000) return '7 天内';
+  return '更早';
+}
+
+function sidebarTrips() {
+  const query = sidebarQuery.trim().toLowerCase();
+  const trips = workspace.trips.filter((trip) => {
+    if (!query) return true;
+    return [trip.title, trip.destination, trip.date, trip.summary, ...(trip.constraints || []).map((item) => item?.value)]
+      .some((value) => String(value || '').toLowerCase().includes(query));
+  });
+  return trips.sort((left, right) => timestampOf(right) - timestampOf(left));
+}
+
+function renderConversationItem(trip) {
+  const active = trip.id === selectedTripId;
+  const meta = [trip.destination, trip.date].filter(Boolean).join(' · ');
+  return `
+<button type="button" class="chat-conversation${active ? ' is-active' : ''}" data-action="select-trip" data-trip-id="${esc(trip.id)}" aria-current="${active ? 'true' : 'false'}">
+  <span class="chat-conversation-mark" aria-hidden="true">${CHAT_ICON}</span>
+  <span class="chat-conversation-body">
+    <span class="chat-conversation-title">${esc(trip.title)}</span>
+    ${meta ? `<span class="chat-conversation-meta">${esc(meta)}</span>` : ''}
+  </span>
+</button>`;
+}
+
+function renderConversationList() {
+  const trips = sidebarTrips();
+  if (trips.length === 0) return '<div class="chat-side-empty">没有匹配的对话</div>';
+  const groups = new Map();
+  for (const trip of trips) {
+    const label = dayGroup(trip.updatedAt);
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(trip);
+  }
+  return ['今天', '昨天', '7 天内', '更早']
+    .filter((label) => groups.has(label))
+    .map((label) => `
+<div class="chat-group">
+  <div class="chat-group-label">${label}</div>
+  ${groups.get(label).map(renderConversationItem).join('')}
+</div>`)
+    .join('');
 }
 
 function renderPlans(trip, macau) {
   if (!Array.isArray(trip.plans) || trip.plans.length === 0) {
     const message = !trip.routeModel
-      ? '这趟行程目前只有基本条件。静态网页不进行联网研究，也不调用模型；请先把包含 routeModel 的 JSON 通过「导入」附到当前行程，再点「重新求解」。'
-      : '路线模型已经载入，但还没有方案。点上方「重新求解」即可生成可行路线。';
+      ? '这趟旅行目前只有基本条件。静态网页不进行联网研究，也不调用模型；请先把包含 routeModel 的 JSON 通过「导入」附到当前行程，再在下方输入「重新求解」。'
+      : '路线模型已经载入，但还没有方案。在下方输入「重新求解」即可生成可行路线。';
     return `
 <section id="panel-plans" role="tabpanel" aria-label="方案">
   <div class="tp-empty tp-empty-guide">
@@ -268,7 +373,7 @@ function renderTimeline(itinerary) {
   if (!Array.isArray(itinerary) || itinerary.length === 0) {
     return '<div class="tp-empty">暂无逐时行程。</div>';
   }
-  const items = itinerary.map((step, index) => {
+  const items = itinerary.map((step) => {
     const kind = String(step.kind || 'transfer').replace(/[^a-zA-Z0-9_-]/g, '') || 'transfer';
     const chips = [];
     if (step.stepsFromPrev !== undefined && step.stepsFromPrev !== null) {
@@ -334,137 +439,286 @@ function renderGaps(gaps) {
 </div>`;
 }
 
-function render() {
+function artifactPanel(trip, macau) {
+  if (activeTab === 'itinerary') {
+    return `
+<section id="panel-itinerary" role="tabpanel" aria-label="行程">
+  <p class="tp-section-note">时间均为计划值；步数按每步约0.7米估算。</p>
+  ${renderTimeline(trip.itinerary)}
+</section>`;
+  }
+  if (activeTab === 'evidence') {
+    return `
+<section id="panel-evidence" role="tabpanel" aria-label="证据">
+  <p class="tp-section-note">每条事实保留来源与可信状态；未核实的内容不会写成确定结论。</p>
+  ${renderEvidence(trip.evidence)}
+</section>`;
+  }
+  if (activeTab === 'gaps') {
+    return `
+<section id="panel-gaps" role="tabpanel" aria-label="缺口">
+  <p class="tp-section-note">需要额外调查的问题；先在台账里查证，再把结果写回。</p>
+  ${renderGaps(trip.gaps)}
+</section>`;
+  }
+  return renderPlans(trip, macau);
+}
+
+function initialIntro(trip, hasPlans) {
+  if (trip.replanRequested) {
+    return hasPlans
+      ? '有未重算的新信息或模型改动，下面暂时仍是上一次的结果。输入“重新求解”更新。'
+      : '有未重算的新信息或模型改动，当前还没有新的方案。输入“重新求解”生成结果。';
+  }
+  if (hasPlans) return `当前模型已求解，共 ${trip.plans.length} 个方案。`;
+  if (trip.routeModel) return '路线模型已经载入，但还没有求解结果。输入“重新求解”生成方案。';
+  return '这趟旅行目前只有基本条件，还没有可计算的路线模型。这个静态网页不联网研究；可以用“导入”附上 routeModel JSON，再输入“重新求解”。';
+}
+
+function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) {
+  const macau = isMacauTrip(trip);
+  const pointsValue = hasPlans
+    ? `${trip.pointsCovered ?? '—'} / ${trip.pointsTotal ?? '—'}`
+    : '— / —';
+  const stepValue = recommended?.steps !== undefined && recommended?.steps !== null
+    ? `约 ${esc(formatSteps(recommended.steps))} 步`
+    : '—';
+  const costValue = recommended?.costCnyPerPerson !== undefined && recommended?.costCnyPerPerson !== null
+    ? `¥${esc(recommended.costCnyPerPerson)}`
+    : '—';
+  const gapNote = blockingGaps > 0 ? '有阻塞项待处理' : openGaps > 0 ? '均为非阻塞缺口' : '没有未决缺口';
+  const tabButtons = TABS.map((tab) => `
+<button type="button" role="tab" aria-label="${esc(tab.label)}" data-tab="${tab.id}" class="tp-tab" aria-selected="${tab.id === activeTab}" tabindex="${tab.id === activeTab ? '0' : '-1'}">${esc(tab.label)}</button>`).join('');
+
+  return `
+<div class="chat-result-card">
+  ${macau ? BORDER_GATE : '<div class="tp-border-rule tp-border-rule-plain" aria-hidden="true"></div>'}
+  <div class="tp-kpis chat-kpis">
+    <div class="tp-kpi">
+      <div class="tp-kpi-label">地图点</div>
+      <div class="tp-kpi-value">${esc(pointsValue)}</div>
+      <div class="tp-kpi-note">首选方案覆盖</div>
+    </div>
+    <div class="tp-kpi">
+      <div class="tp-kpi-label">总步数</div>
+      <div class="tp-kpi-value">${stepValue}</div>
+      <div class="tp-kpi-note">首选方案</div>
+    </div>
+    <div class="tp-kpi">
+      <div class="tp-kpi-label">往返城际</div>
+      <div class="tp-kpi-value">${costValue}</div>
+      <div class="tp-kpi-note">每人；不含餐饮、门票</div>
+    </div>
+    <div class="tp-kpi">
+      <div class="tp-kpi-label">待核实</div>
+      <div class="tp-kpi-value">${openGaps} 项</div>
+      <div class="tp-kpi-note">${gapNote}</div>
+    </div>
+  </div>
+  <div class="tp-toolbar chat-result-toolbar">
+    <div class="tp-tabs" role="tablist" aria-label="行程视图">${tabButtons}</div>
+    <div class="tp-meta"><span>状态更新 ${esc(formatDateTime(trip.updatedAt))}</span></div>
+  </div>
+  ${artifactPanel(trip, macau)}
+</div>`;
+}
+
+function renderStoredChat(trip, artifactHtml, lastAssistantIndex) {
+  const messages = Array.isArray(trip.chat) ? trip.chat : [];
+  const rendered = messages.map((message, index) => {
+    if (message.role === 'user') {
+      return `
+<div class="chat-row chat-row-user">
+  <div class="chat-user-bubble"><p class="chat-text">${esc(message.text || '')}</p></div>
+</div>`;
+    }
+    return `
+<article class="chat-row chat-row-assistant">
+  <div class="chat-avatar" aria-hidden="true">${COMPASS_MARK}</div>
+  <div class="chat-assistant-body">
+    <p class="chat-text">${esc(message.text || '')}</p>
+    ${index === lastAssistantIndex ? artifactHtml : ''}
+  </div>
+</article>`;
+  }).join('');
+  if (messages.length > 0 && lastAssistantIndex < 0 && artifactHtml) {
+    return `${rendered}
+<article class="chat-row chat-row-assistant">
+  <div class="chat-avatar" aria-hidden="true">${COMPASS_MARK}</div>
+  <div class="chat-assistant-body">
+    <p class="chat-text">当前结果</p>
+    ${artifactHtml}
+  </div>
+</article>`;
+  }
+  return rendered;
+}
+
+function render(scrollMode = 'preserve') {
   if (!workspace) return;
   const trip = currentTrip();
   if (!trip) return;
   selectedTripId = trip.id;
 
-  const recommended = Array.isArray(trip.plans)
-    ? (trip.plans.find((plan) => plan && plan.id === trip.recommendedPlanId) || trip.plans.find((plan) => plan?.recommended) || trip.plans[0])
-    : null;
+  const previousTripId = app.dataset.tripId || null;
+  const oldScroller = app.querySelector('#chat-scroll');
+  const oldScrollTop = oldScroller ? oldScroller.scrollTop : null;
+
+  const plans = Array.isArray(trip.plans) ? trip.plans : [];
+  const recommended = plans.find((plan) => plan && plan.id === trip.recommendedPlanId)
+    || plans.find((plan) => plan?.recommended)
+    || plans[0]
+    || null;
+  const hasPlans = plans.length > 0;
   const gaps = Array.isArray(trip.gaps) ? trip.gaps : [];
   const openGaps = gaps.filter((gap) => gap?.status !== 'resolved').length;
   const blockingGaps = gaps.filter((gap) => gap?.status !== 'resolved' && gap?.blocking === true).length;
-  const macau = isMacauTrip(trip);
-  const status = deriveStatus(trip);
-  const hasPlans = Array.isArray(trip.plans) && trip.plans.length > 0;
-  const multiple = workspace.trips.length > 1;
-  const persistenceNote = storageOK
-    ? '改动只保存在本机浏览器。'
-    : '当前浏览器禁止本地保存，刷新后会丢失改动。';
-  const hint = `${persistenceNote}${status.text}`;
+  const hasArtifact = Boolean(trip.routeModel)
+    || hasPlans
+    || (Array.isArray(trip.itinerary) && trip.itinerary.length > 0)
+    || (Array.isArray(trip.evidence) && trip.evidence.length > 0)
+    || gaps.length > 0;
 
-  const tabs = TABS.map((tab) => `
-<button type="button" role="tab" aria-label="${esc(tab.label)}" data-tab="${tab.id}" class="tp-tab" aria-selected="${tab.id === activeTab}" tabindex="${tab.id === activeTab ? '0' : '-1'}">${esc(tab.label)}</button>`).join('');
+  const intro = initialIntro(trip, hasPlans);
+  const storedChat = Array.isArray(trip.chat) ? trip.chat : [];
+  const lastAssistantIndex = storedChat.reduce((found, message, index) => (
+    message?.role !== 'user' ? index : found
+  ), -1);
+  const artifactHtml = hasArtifact ? renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) : '';
+  const mainInert = isNarrow() && sidebarOpen ? ' inert' : '';
+  const initialAssistant = `
+<article class="chat-row chat-row-assistant">
+  <div class="chat-avatar" aria-hidden="true">${COMPASS_MARK}</div>
+  <div class="chat-assistant-body">
+    <p class="chat-text">${esc(intro)}</p>
+    ${lastAssistantIndex < 0 ? artifactHtml : ''}
+  </div>
+</article>`;
 
-  const tripPicker = multiple
-    ? `<label><span class="web-trip-label">行程</span><select id="trip-select" class="tp-trip-select" aria-label="切换行程">${workspace.trips.map((item) => `<option value="${esc(item.id)}"${item.id === trip.id ? ' selected' : ''}>${esc(item.title)} · ${esc(item.date)}</option>`).join('')}</select></label>`
-    : '';
-
-  const constraints = Array.isArray(trip.constraints) && trip.constraints.length
-    ? `<ul class="tp-constraints" aria-label="行程条件">${trip.constraints.map((item) => `<li class="tp-constraint"><b>${esc(item?.label || '')}</b><span>${esc(item?.value || '')}</span></li>`).join('')}</ul>`
-    : '';
-
-  const gapNote = blockingGaps > 0 ? '有阻塞项待处理' : openGaps > 0 ? '均为非阻塞缺口' : '没有未决缺口';
-
-  let panel = '';
-  if (activeTab === 'itinerary') {
-    panel = `
-<section id="panel-itinerary" role="tabpanel" aria-label="行程">
-  <p class="tp-section-note">时间均为计划值；步数按每步约0.7米估算。</p>
-  ${renderTimeline(trip.itinerary)}
-</section>`;
-  } else if (activeTab === 'evidence') {
-    panel = `
-<section id="panel-evidence" role="tabpanel" aria-label="证据">
-  <p class="tp-section-note">每条事实保留来源与可信状态；未核实的内容不会写成确定结论。</p>
-  ${renderEvidence(trip.evidence)}
-</section>`;
-  } else if (activeTab === 'gaps') {
-    panel = `
-<section id="panel-gaps" role="tabpanel" aria-label="缺口">
-  <p class="tp-section-note">需要额外调查的问题；先在台账里查证，再把结果写回。</p>
-  ${renderGaps(gaps)}
-</section>`;
-  } else {
-    panel = renderPlans(trip, macau);
-  }
-
-  app.innerHTML = `
-<div class="tp-root">
-  <div class="tp-shell">
-    <header class="tp-hero">
-      <div class="tp-hero-main">
-        ${COMPASS_MARK}
-        <div>
-          <div class="tp-eyebrow">行旅 · 工具手记</div>
-          <h1 class="tp-title">${esc(trip.title)}</h1>
-          ${trip.summary ? `<p class="tp-subtitle">${esc(trip.summary)}</p>` : ''}
-        </div>
-      </div>
-      <div class="tp-hero-side">
-        <div class="tp-date"><small>行程日期</small><strong>${esc(trip.date)}</strong></div>
-      </div>
-    </header>
-    ${macau ? BORDER_GATE : '<div class="tp-border-rule tp-border-rule-plain" aria-hidden="true"></div>'}
-    <div class="tp-kpis">
-      <div class="tp-kpi">
-        <div class="tp-kpi-label">地图点</div>
-        <div class="tp-kpi-value">${hasPlans ? `${esc(trip.pointsCovered ?? '—')} / ${esc(trip.pointsTotal ?? '—')}` : '— / —'}</div>
-        <div class="tp-kpi-note">首选方案覆盖</div>
-      </div>
-      <div class="tp-kpi">
-        <div class="tp-kpi-label">总步数</div>
-        <div class="tp-kpi-value">${recommended?.steps !== undefined && recommended?.steps !== null ? `约 ${esc(formatSteps(recommended.steps))} 步` : '—'}</div>
-        <div class="tp-kpi-note">首选方案</div>
-      </div>
-      <div class="tp-kpi">
-        <div class="tp-kpi-label">往返城际</div>
-        <div class="tp-kpi-value">${recommended?.costCnyPerPerson !== undefined && recommended?.costCnyPerPerson !== null ? `¥${esc(recommended.costCnyPerPerson)}` : '—'}</div>
-        <div class="tp-kpi-note">每人；不含餐饮、门票</div>
-      </div>
-      <div class="tp-kpi">
-        <div class="tp-kpi-label">待核实</div>
-        <div class="tp-kpi-value">${openGaps} 项</div>
-        <div class="tp-kpi-note">${gapNote}</div>
-      </div>
-    </div>
-    ${constraints}
-    <section class="tp-ai web-desk" aria-label="行程工具">
-      <div class="tp-ai-head">
-        <div>
-          <div class="tp-ai-eyebrow">案头</div>
-          <h2 class="tp-ai-label">继续这趟行程</h2>
-        </div>
-        <p class="tp-ai-hint">${esc(hint)}</p>
-      </div>
-      <div class="tp-ai-actions">
-        <button type="button" class="tp-ai-submit" data-action="solve">重新求解</button>
-        <div class="tp-ai-links">
-          <button type="button" class="tp-ai-secondary" data-action="new-trip">新建一趟旅行</button>
-          <button type="button" class="tp-ai-secondary" data-action="import">导入</button>
-          <button type="button" class="tp-ai-secondary" data-action="export">导出</button>
-        </div>
-      </div>
-      ${renderFeedback()}
-    </section>
-    ${trip.replanRequested ? '<div class="tp-alert">有新信息已记入台账，等待重新求解。</div>' : ''}
-    <div class="tp-toolbar">
-      <div class="tp-tabs" role="tablist" aria-label="行程视图">${tabs}</div>
-      <div class="tp-meta">
-        ${tripPicker}
-        <span>状态更新 ${esc(formatDateTime(trip.updatedAt))}</span>
-      </div>
-    </div>
-    ${panel}
-    <footer class="tp-footer">
-      <span>本机共保存 ${workspace.trips.length} 趟行程 · 静态网页不会自动联网研究；AI 研究与对话不在本页运行。</span>
-      <span><a href="${esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">GitHub 仓库</a> · 不订票 · 不登录 · 不包含实时余位</span>
-    </footer>
+  const summary = trip.summary?.trim() || `我想规划「${trip.title}」。`;
+  const constraints = Array.isArray(trip.constraints) ? trip.constraints : [];
+  const userInitial = `
+<div class="chat-row chat-row-user">
+  <div class="chat-user-bubble">
+    <p class="chat-text">${esc(summary)}</p>
+    ${constraints.length ? `<div class="chat-user-constraints">${constraints.map((item) => `<span class="chat-user-constraint"><b>${esc(item?.label || '')}</b>${esc(item?.value || '')}</span>`).join('')}</div>` : ''}
   </div>
 </div>`;
+
+  const draft = drafts[trip.id] || '';
+  const destinationMeta = [trip.destination, trip.date].filter(Boolean).join(' · ');
+  const storageLabel = storageOK ? '本机保存' : '仅本次会话';
+
+  app.innerHTML = `
+<div class="tp-root chat-app${sidebarOpen ? ' sidebar-open' : ''}">
+  <aside class="chat-sidebar" aria-label="对话列表"${sidebarOpen ? '' : ' inert'}>
+    <div class="chat-brand">
+      <div class="chat-brand-main">
+        ${COMPASS_MARK}
+        <div>
+          <div class="chat-brand-name">行旅</div>
+          <div class="chat-brand-sub">工具手记</div>
+        </div>
+      </div>
+      <button type="button" class="chat-icon-button" data-action="toggle-sidebar" aria-label="收起对话列表" aria-expanded="${sidebarOpen}" aria-controls="sidebar-list" title="收起对话列表">${PANEL_ICON}</button>
+    </div>
+    <button type="button" class="chat-new" data-action="new-trip">${PLUS_ICON}<span>新建旅行</span></button>
+    <label class="chat-search">
+      ${SEARCH_ICON}
+      <input id="sidebar-search" type="search" value="${esc(sidebarQuery)}" placeholder="搜索对话" aria-label="搜索对话" autocomplete="off">
+    </label>
+    <nav id="sidebar-list" class="chat-sessions" aria-label="对话">${renderConversationList()}</nav>
+    <div class="chat-side-footer">
+      <button type="button" class="chat-side-action" data-action="import">${IMPORT_ICON}<span>导入</span></button>
+      <button type="button" class="chat-side-action" data-action="export">${EXPORT_ICON}<span>导出</span></button>
+      <span class="chat-storage"><i class="chat-storage-dot"></i>${esc(storageLabel)}</span>
+    </div>
+  </aside>
+
+  <button type="button" class="chat-scrim" data-action="close-sidebar" tabindex="-1" aria-label="关闭对话列表"></button>
+
+  <main class="chat-main"${mainInert}>
+    <header class="chat-topbar">
+      <button type="button" class="chat-icon-button" data-action="toggle-sidebar" aria-label="${sidebarOpen ? '收起对话列表' : '打开对话列表'}" aria-expanded="${sidebarOpen}" aria-controls="sidebar-list" title="对话列表">${PANEL_ICON}</button>
+      <div class="chat-topbar-title">
+        <h1>${esc(trip.title)}</h1>
+        ${destinationMeta ? `<div class="chat-topbar-meta">${esc(destinationMeta)}</div>` : ''}
+      </div>
+      <span class="chat-topbar-mode" title="这个静态网页不调用语言模型">本地求解器</span>
+    </header>
+
+    <div id="chat-scroll" class="chat-scroll">
+      <div class="chat-thread">
+        ${userInitial}
+        ${initialAssistant}
+        ${renderStoredChat(trip, artifactHtml, lastAssistantIndex)}
+      </div>
+    </div>
+
+    <div class="chat-composer-area">
+      <form id="composer-form" class="chat-composer">
+        <label class="chat-sr-only" for="composer-input">输入消息或本地指令</label>
+        <textarea id="composer-input" rows="1" placeholder="输入本地指令，例如：重新求解" autocomplete="off" spellcheck="false">${esc(draft)}</textarea>
+        <div class="chat-composer-bar">
+          <span class="chat-mode" title="静态网页：不联网研究，不调用 AI 模型"><i class="chat-mode-dot"></i>本地模式 · 未连接 AI</span>
+          <div class="chat-quick">
+            <button type="button" class="chat-quick-button" data-action="quick-command" data-command="重新求解">重新求解</button>
+            <button type="button" class="chat-quick-button" data-action="new-trip">新建旅行</button>
+            <button type="button" class="chat-quick-button" data-action="quick-command" data-command="帮助">帮助</button>
+          </div>
+          <button type="submit" class="chat-send" aria-label="发送" title="发送"${draft.trim() ? '' : ' disabled'}>${SEND_ICON}</button>
+        </div>
+      </form>
+      <p class="chat-disclaimer">静态网页预览：不联网研究、不调用 AI 模型。<a href="${esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">GitHub 仓库</a> · 数据保存在本机浏览器。</p>
+    </div>
+  </main>
+</div>`;
+
+  app.dataset.tripId = trip.id;
   document.title = `${trip.title} · 行旅 · 工具手记`;
+
+  const scroller = app.querySelector('#chat-scroll');
+  if (scroller) {
+    if (scrollMode === 'bottom') scroller.scrollTop = scroller.scrollHeight;
+    else if (scrollMode === 'latest') {
+      const rows = app.querySelectorAll('.chat-thread .chat-row');
+      const latestAssistant = rows[rows.length - 1];
+      let target = latestAssistant;
+      if (latestAssistant?.classList.contains('chat-row-assistant')) {
+        const previous = latestAssistant.previousElementSibling;
+        if (previous?.classList.contains('chat-row-user')) target = previous;
+      }
+      if (target) {
+        const offset = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 16;
+        scroller.scrollTop = Math.max(0, offset);
+      } else {
+        scroller.scrollTop = 0;
+      }
+    }
+    else if (scrollMode === 'artifact') {
+      const resultCard = app.querySelector('.chat-result-card');
+      if (resultCard) {
+        const offset = resultCard.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 20;
+        scroller.scrollTop = Math.max(0, offset);
+      } else {
+        scroller.scrollTop = 0;
+      }
+    } else if (scrollMode === 'top') {
+      scroller.scrollTop = 0;
+    } else if (previousTripId === trip.id && oldScrollTop !== null) {
+      scroller.scrollTop = oldScrollTop;
+    } else {
+      scroller.scrollTop = 0;
+    }
+  }
+  resizeComposer();
+}
+
+function resizeComposer() {
+  const input = app.querySelector('#composer-input');
+  if (!input) return;
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(160, Math.max(24, input.scrollHeight))}px`;
 }
 
 function renderFatal(error) {
@@ -475,7 +729,7 @@ function renderFatal(error) {
     <div class="tp-empty tp-empty-guide">
       <strong>没能打开手记</strong>
       <p>${esc(message)}</p>
-      <p>请通过 GitHub Pages 或本地 HTTP 服务打开页面；直接双击 index.html 时，浏览器会阻止读取 data/trips.json 和加载 ES 模块。</p>
+      <p>请通过本地 HTTP 服务或 GitHub Pages 打开页面；直接双击 index.html 时，浏览器会阻止读取 ES 模块和示例数据。</p>
     </div>
   </div>
 </div>`;
@@ -483,11 +737,159 @@ function renderFatal(error) {
 
 function selectTrip(id) {
   if (!workspace.trips.some((trip) => trip.id === id)) return;
+  if (id === selectedTripId) {
+    if (isNarrow()) {
+      sidebarOpen = false;
+      render('preserve');
+    }
+    return;
+  }
   selectedTripId = id;
   workspace.activeTripId = id;
   activeTab = 'plans';
-  feedback = committedFeedback('info', `已切换到「${workspace.trips.find((trip) => trip.id === id).title}」。`);
-  render();
+  if (isNarrow()) sidebarOpen = false;
+  persistState();
+  render('top');
+}
+
+function downloadState() {
+  const stamp = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+  const filename = `travel-tool-notes-${stamp}.json`;
+  const blob = new Blob([`${JSON.stringify(workspace, null, 2)}\n`], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
+}
+
+const HELP_TEXT = '可用的是本地指令，不是联网 AI：\n• 重新求解 — 重算当前路线模型\n• 查看方案 / 行程 / 证据 / 缺口 — 切换结果视图\n• 新建旅行 — 打开新行程表单\n• 导入 / 导出 — 本机 JSON 数据\n• 帮助 — 显示这条说明\n\n这个静态网页没有连接模型，不会联网搜索或自动改写路线。自然语言研究和建模由配套的 DSH 插件完成。';
+
+const UNKNOWN_TEXT = '这个静态网页没有连接 AI 模型，不能理解自由文本的规划、联网研究或自动改写路线。\n\n可以输入本地指令：重新求解、查看方案、查看行程、查看证据、查看缺口、新建旅行、导入、导出、帮助。';
+
+function solveTrip(trip) {
+  const blocking = (trip.gaps || []).filter((gap) => gap?.status !== 'resolved' && gap?.blocking === true);
+  if (blocking.length) {
+    return {
+      ok: false,
+      text: `还有阻塞性缺口：${blocking.map((gap) => gap.title || gap.id).join('、')}。请先处理后再重新求解。`,
+    };
+  }
+  if (!trip.routeModel) {
+    return { ok: false, text: '这趟旅行还没有路线模型。可以在「导入」里粘贴包含 routeModel 的 JSON。' };
+  }
+
+  let result;
+  try {
+    validateRouteModel(trip.routeModel);
+    result = solveModel(trip.routeModel, { date: trip.date });
+  } catch (error) {
+    return { ok: false, text: `路线模型无法求解：${String(error?.message || error)}` };
+  }
+
+  const now = new Date().toISOString();
+  trip.solver = {
+    status: result.plans.length > 0 ? 'solved' : 'infeasible',
+    solvedAt: now,
+    modelVersion: trip.routeModel.version ?? 1,
+    reports: result.reports,
+  };
+  if (result.plans.length > 0) {
+    trip.plans = result.plans;
+    trip.itinerary = result.itinerary;
+    trip.recommendedPlanId = result.recommendedPlanId;
+    trip.pointsTotal = result.totalPoints;
+    trip.pointsCovered = result.plans.find((plan) => plan.id === result.recommendedPlanId)?.points ?? 0;
+    trip.replanRequested = false;
+    trip.updatedAt = now;
+    const details = result.plans
+      .map((plan) => `${plan.id} ${plan.name}：约 ${formatSteps(plan.steps)} 步，当地交通 ${plan.localTransport}`)
+      .join('；');
+    return { ok: true, text: `已按当前模型重算：${result.plans.length} 个方案已更新。${details}。` };
+  }
+
+  trip.replanRequested = true;
+  trip.updatedAt = now;
+  const reason = result.reports.find((report) => report.feasible === false)?.reason || '';
+  return {
+    ok: false,
+    text: `当前模型下没有可行方案，原方案未被覆盖。${reason ? ` ${reason}` : ''}`,
+  };
+}
+
+function handleInstruction(trip, text) {
+  const cleaned = String(text || '').replace(/[。.!！?？、，,]/g, '').replace(/\s+/g, '').toLowerCase();
+  if (!cleaned) return { reply: HELP_TEXT, scroll: 'latest' };
+
+  if (/^(重新求解|重算|重算当前模型|求解|recompute|solve)$/.test(cleaned)) {
+    const result = solveTrip(trip);
+    return { reply: result.text, scroll: 'latest' };
+  }
+  if (/^(帮助|\?|help)$/.test(cleaned)) {
+    return { reply: HELP_TEXT, scroll: 'latest' };
+  }
+
+  const view = cleaned.match(/^(?:查看|打开|切换到|切到|看看|show)?(方案|行程|证据|缺口)$/);
+  if (view) {
+    const tab = TABS.find((item) => item.label === view[1]);
+    const hasArtifact = Boolean(trip.routeModel)
+      || (Array.isArray(trip.plans) && trip.plans.length > 0)
+      || (Array.isArray(trip.itinerary) && trip.itinerary.length > 0)
+      || (Array.isArray(trip.evidence) && trip.evidence.length > 0)
+      || (Array.isArray(trip.gaps) && trip.gaps.length > 0);
+    if (!tab || !hasArtifact) {
+      return { reply: '当前还没有可查看的结果视图。导入 routeModel 并重新求解后再看。', scroll: 'latest' };
+    }
+    activeTab = tab.id;
+    return { reply: `已切换到「${tab.label}」视图。`, scroll: 'latest' };
+  }
+
+  if (/^(新建旅行|新建一趟旅行|新建一趟|新建对话|newtrip|new)$/.test(cleaned)) {
+    return { reply: '已打开新建旅行表单。填写后会创建一趟独立的空白行程。', scroll: 'latest', open: 'new' };
+  }
+  if (/^(导入|import)$/.test(cleaned)) {
+    return { reply: '已打开导入对话框。可以粘贴完整的行程文件、单趟 Trip 或 routeModel JSON。', scroll: 'latest', open: 'import' };
+  }
+  if (/^(导出|export)$/.test(cleaned)) {
+    const filename = downloadState();
+    return { reply: `已导出当前全部行程：${filename}。`, scroll: 'latest' };
+  }
+  return { reply: UNKNOWN_TEXT, scroll: 'latest' };
+}
+
+function openNewTripDialog() {
+  newTripForm.reset();
+  newTripError.textContent = '';
+  newTripDialog.showModal();
+}
+
+function openImportDialog() {
+  importForm.reset();
+  importError.textContent = '';
+  importDialog.showModal();
+}
+
+function sendChatMessage(overrideText) {
+  const trip = currentTrip();
+  if (!trip) return;
+  const text = String(overrideText === undefined ? (drafts[trip.id] || '') : overrideText).trim();
+  if (!text) return;
+
+  addChatMessage(trip, 'user', text);
+  drafts[trip.id] = '';
+  const outcome = handleInstruction(trip, text);
+  if (outcome.reply) addChatMessage(trip, 'assistant', outcome.reply);
+
+  const saved = persistState();
+  render(outcome.scroll || 'bottom');
+  if (outcome.open === 'new') openNewTripDialog();
+  else if (outcome.open === 'import') openImportDialog();
+  else app.querySelector('#composer-input')?.focus();
+  if (!saved) showToast('已更新，但当前浏览器无法本地保存；刷新后会丢失改动。', 'error');
 }
 
 function createBlankTrip(formData) {
@@ -526,6 +928,7 @@ function createBlankTrip(formData) {
     itinerary: [],
     evidence: [],
     gaps: [],
+    chat: [],
     routeModel: null,
     solver: null,
     pointsTotal: 0,
@@ -538,17 +941,23 @@ function createBlankTrip(formData) {
   workspace.activeTripId = id;
   selectedTripId = id;
   activeTab = 'plans';
-  feedback = committedFeedback('info', `已新建「${title}」。它目前只有基本条件；导入包含 routeModel 的 JSON 后即可重新求解。`);
-  render();
+  sidebarQuery = '';
+  if (isNarrow()) sidebarOpen = false;
+  return trip;
 }
 
 async function handleNewTripSubmit(event) {
   event.preventDefault();
   newTripError.textContent = '';
   try {
-    createBlankTrip(new FormData(newTripForm));
+    const trip = createBlankTrip(new FormData(newTripForm));
     newTripForm.reset();
     newTripDialog.close();
+    const saved = persistState();
+    render('top');
+    app.querySelector('#composer-input')?.focus();
+    showToast(`已新建「${trip.title}」。`, saved ? 'info' : 'error');
+    if (!saved) showToast('已新建，但当前浏览器无法本地保存；刷新后会丢失。', 'error');
   } catch (error) {
     newTripError.textContent = String(error?.message || error);
   }
@@ -573,10 +982,14 @@ function mergeImportedState(incoming) {
   workspace.activeTripId = target;
   selectedTripId = target;
   activeTab = 'plans';
-  const count = added + updated;
-  feedback = committedFeedback('ok', `已导入 ${count} 趟行程（新增 ${added}，更新 ${updated}）。`);
+  sidebarQuery = '';
+  if (isNarrow()) sidebarOpen = false;
   importDialog.close();
-  render();
+  const count = added + updated;
+  const saved = persistState();
+  render('top');
+  app.querySelector('#composer-input')?.focus();
+  showToast(`已导入 ${count} 趟行程（新增 ${added}，更新 ${updated}）。`, saved ? 'info' : 'error');
 }
 
 function applyRouteModelToCurrent(rawModel) {
@@ -586,11 +999,13 @@ function applyRouteModelToCurrent(rawModel) {
   trip.routeModel = rawModel;
   trip.solver = null;
   trip.replanRequested = true;
-  trip.updatedAt = new Date().toISOString();
   activeTab = 'plans';
-  feedback = committedFeedback('info', '路线模型已应用到当前行程；点「重新求解」生成最新方案。');
+  addChatMessage(trip, 'assistant', '路线模型已应用到当前行程。输入“重新求解”生成最新方案。');
   importDialog.close();
-  render();
+  const saved = persistState();
+  render('latest');
+  app.querySelector('#composer-input')?.focus();
+  if (!saved) showToast('已应用模型，但当前浏览器无法本地保存；刷新后会丢失改动。', 'error');
 }
 
 function handleImportSubmit(event) {
@@ -627,75 +1042,6 @@ function handleImportSubmit(event) {
   }
 }
 
-function solveCurrent() {
-  const trip = currentTrip();
-  if (!trip) return;
-  const blocking = (trip.gaps || []).filter((gap) => gap?.status !== 'resolved' && gap?.blocking === true);
-  if (blocking.length) {
-    feedback = {
-      tone: 'error',
-      text: `还有阻塞性缺口：${blocking.map((gap) => gap.title || gap.id).join('、')}。请先处理后再重新求解。`,
-    };
-    render();
-    return;
-  }
-  if (!trip.routeModel) {
-    feedback = { tone: 'error', text: '这趟行程还没有路线模型。请在「导入」里粘贴包含 routeModel 的 JSON。' };
-    render();
-    return;
-  }
-
-  let result;
-  try {
-    validateRouteModel(trip.routeModel);
-    result = solveModel(trip.routeModel, { date: trip.date });
-  } catch (error) {
-    feedback = { tone: 'error', text: `路线模型无法求解：${String(error?.message || error)}` };
-    render();
-    return;
-  }
-
-  const now = new Date().toISOString();
-  trip.solver = {
-    status: result.plans.length > 0 ? 'solved' : 'infeasible',
-    solvedAt: now,
-    modelVersion: trip.routeModel.version ?? 1,
-    reports: result.reports,
-  };
-  if (result.plans.length > 0) {
-    trip.plans = result.plans;
-    trip.itinerary = result.itinerary;
-    trip.recommendedPlanId = result.recommendedPlanId;
-    trip.pointsTotal = result.totalPoints;
-    trip.pointsCovered = result.plans.find((plan) => plan.id === result.recommendedPlanId)?.points ?? 0;
-    trip.replanRequested = false;
-    trip.updatedAt = now;
-    feedback = committedFeedback('ok', `已按当前模型重算：${result.plans.length} 个方案已更新。`);
-  } else {
-    trip.replanRequested = true;
-    trip.updatedAt = now;
-    const reason = result.reports.find((report) => report.feasible === false)?.reason || '';
-    feedback = committedFeedback('error', `当前模型下没有可行方案，原方案未被覆盖。${reason ? ` ${reason}` : ''}`);
-  }
-  render();
-}
-
-function exportState() {
-  const stamp = new Date().toISOString().slice(0, 10).replaceAll('-', '');
-  const filename = `travel-tool-notes-${stamp}.json`;
-  const blob = new Blob([`${JSON.stringify(workspace, null, 2)}\n`], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  feedback = { tone: 'info', text: `已导出 ${workspace.trips.length} 趟行程：${filename}` };
-  render();
-}
-
 function wireStaticUi() {
   for (const button of document.querySelectorAll('[data-close]')) {
     button.addEventListener('click', () => button.closest('dialog')?.close());
@@ -729,40 +1075,87 @@ function wireStaticUi() {
       const nextTab = tabButton.getAttribute('data-tab');
       if (!TABS.some((tab) => tab.id === nextTab) || nextTab === activeTab) return;
       activeTab = nextTab;
-      render();
+      render('preserve');
       if (event.detail === 0) app.querySelector(`[data-tab="${activeTab}"]`)?.focus();
       return;
     }
+
     const actionButton = event.target.closest('[data-action]');
     if (!actionButton) return;
     const action = actionButton.getAttribute('data-action');
-    if (action === 'solve') solveCurrent();
-    else if (action === 'new-trip') {
-      newTripForm.reset();
-      newTripError.textContent = '';
-      newTripDialog.showModal();
+    if (action === 'toggle-sidebar') {
+      sidebarOpen = !sidebarOpen;
+      render('preserve');
+      const focusTarget = sidebarOpen
+        ? app.querySelector('.chat-brand [data-action="toggle-sidebar"]')
+        : app.querySelector('.chat-topbar [data-action="toggle-sidebar"]');
+      focusTarget?.focus();
+    } else if (action === 'close-sidebar') {
+      sidebarOpen = false;
+      render('preserve');
+      app.querySelector('.chat-topbar [data-action="toggle-sidebar"]')?.focus();
+    } else if (action === 'select-trip') {
+      selectTrip(actionButton.getAttribute('data-trip-id') || '');
+    } else if (action === 'new-trip') {
+      openNewTripDialog();
     } else if (action === 'import') {
-      importForm.reset();
-      importError.textContent = '';
-      importDialog.showModal();
-    } else if (action === 'export') exportState();
+      openImportDialog();
+    } else if (action === 'export') {
+      const filename = downloadState();
+      showToast(`已导出 ${workspace.trips.length} 趟行程：${filename}`);
+    } else if (action === 'quick-command') {
+      sendChatMessage(actionButton.getAttribute('data-command') || '');
+    }
   });
 
-  app.addEventListener('change', (event) => {
-    if (event.target && event.target.id === 'trip-select') selectTrip(event.target.value);
+  app.addEventListener('input', (event) => {
+    if (event.target?.id === 'sidebar-search') {
+      sidebarQuery = event.target.value;
+      const list = app.querySelector('#sidebar-list');
+      if (list) list.innerHTML = renderConversationList();
+      return;
+    }
+    if (event.target?.id === 'composer-input') {
+      const trip = currentTrip();
+      if (trip) drafts[trip.id] = event.target.value;
+      const send = app.querySelector('.chat-send');
+      if (send) send.disabled = !event.target.value.trim();
+      resizeComposer();
+    }
+  });
+
+  app.addEventListener('submit', (event) => {
+    if (event.target?.id !== 'composer-form') return;
+    event.preventDefault();
+    sendChatMessage();
   });
 
   app.addEventListener('keydown', (event) => {
+    if (event.target?.id === 'composer-input') {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        sendChatMessage();
+      }
+      return;
+    }
     const current = event.target.closest('[data-tab]');
-    if (!current) return;
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (!current || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
     event.preventDefault();
     const index = TABS.findIndex((tab) => tab.id === activeTab);
     const offset = event.key === 'ArrowRight' ? 1 : -1;
     const next = TABS[(index + offset + TABS.length) % TABS.length];
     activeTab = next.id;
-    render();
+    render('preserve');
     app.querySelector(`[data-tab="${activeTab}"]`)?.focus();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !sidebarOpen || !isNarrow()) return;
+    if (document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    sidebarOpen = false;
+    render('preserve');
+    app.querySelector('.chat-topbar [data-action="toggle-sidebar"]')?.focus();
   });
 }
 
@@ -786,6 +1179,7 @@ async function init() {
       }
     }
   }
+
   if (!workspace) {
     try {
       const response = await fetch('./data/trips.json', { cache: 'no-store' });
@@ -796,14 +1190,12 @@ async function init() {
       renderFatal(error);
       return;
     }
-    if (restoreError) {
-      feedback = {
-        tone: 'error',
-        text: `浏览器里的旧行程无法读取，已先载入内置示例：${String(restoreError?.message || restoreError)}`,
-      };
-    }
   }
-  render();
+
+  render('top');
+  if (restoreError) {
+    showToast(`浏览器里的旧行程无法读取，已先载入内置示例：${String(restoreError?.message || restoreError)}`, 'error');
+  }
 }
 
 init();

@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>行旅 · 工具手记</title>
-  <meta name="description" content="行旅 · 工具手记：可管理多趟旅行、查看来源与缺口、在浏览器内运行确定性路线求解的旅行工作台。">
+  <meta name="description" content="行旅 · 工具手记：以对话列表管理多趟旅行，查看方案、行程、证据与缺口，并在浏览器内运行确定性路线求解。">
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
   <link rel="stylesheet" href="./assets/base.css">
   <link rel="stylesheet" href="./assets/site.css">
+  <link rel="stylesheet" href="./assets/chat.css">
 </head>
 <body>
   <div id="app">
@@ -19,6 +20,7 @@
       </div>
     </div>
   </div>
+  <div id="toast-root" role="status" aria-live="polite"></div>
 
   <dialog id="new-trip-dialog" class="sheet" aria-labelledby="new-trip-title">
     <div class="sheet-inner">

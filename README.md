@@ -67,6 +67,10 @@ python3 -m http.server 8787
 # 打开 http://127.0.0.1:8787/
 ```
 
+## 部署
+
+GitHub Pages 从本仓库的 `gh-pages` 分支根目录发布；`main` 是开发主线。改动完成后把 `main` 同步到 `gh-pages` 并推送即可重新发布，不需要构建命令。当前页面不依赖 GitHub Actions 或任何服务器运行时。
+
 ## 验证
 
 已在本地无界面 Chrome 中操作验证：

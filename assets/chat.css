@@ -1435,6 +1435,33 @@ body {
   background: transparent;
 }
 
+/* Compact desktops keep the sidebar, but use the result card width for one plan per row. */
+
+@media (min-width: 901px) and (max-width: 1180px) {
+  .chat-result-card .tp-plans {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 901px) and (max-width: 1120px) {
+  .chat-kpis .tp-kpi {
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
+  .chat-kpis .tp-kpi:first-child {
+    padding-left: 0;
+  }
+
+  .chat-kpis .tp-kpi:last-child {
+    padding-right: 0;
+  }
+
+  .chat-kpis .tp-kpi-value {
+    font-size: clamp(16px, 1.6vw, 19px);
+  }
+}
+
 /* Desktop: collapse the sidebar column */
 
 @media (min-width: 901px) {

@@ -881,6 +881,315 @@ export function solveModel(model, options = {}) {
   };
 }
 
+function planningText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function planningClock(value) {
+  const text = planningText(value);
+  const match = text.match(/(?:^|[^\d])([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)/);
+  if (!match) return undefined;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function planningTimeRange(value) {
+  const times = [];
+  const pattern = /(?:^|[^\d])([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)/g;
+  const text = String(value ?? '');
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    times.push(Number(match[1]) * 60 + Number(match[2]));
+  }
+  if (!times.length) return undefined;
+  return { start: times[0], end: times[times.length - 1] };
+}
+
+function normalizePlanningName(value) {
+  return String(value ?? '').replace(/\s+/g, '').toLowerCase();
+}
+
+function requirementTerms(value) {
+  return planningText(value).split(/[、,，;；\n]+/).map((item) => item.trim()).filter(Boolean);
+}
+
+function termMatchesNames(term, names) {
+  const needle = normalizePlanningName(term);
+  if (!needle) return false;
+  return names.some((name) => name.includes(needle) || needle.includes(name));
+}
+
+function parsePlanningBudget(value) {
+  const text = planningText(value);
+  if (!text) return null;
+  if (/(美元|美金|USD|日元|JPY|欧元|EUR|港币|HKD|澳门元|MOP|台币|TWD)/i.test(text)) {
+    return { ok: false, reason: '预算使用了非人民币币种，本地费用核对只按人民币估算' };
+  }
+  if (/(不含|除去|扣除|另算|不计算)/.test(text)) {
+    return { ok: false, reason: '预算描述含排除项（如不含大交通），无法直接与方案总价比较' };
+  }
+  const prefix = text.match(/(?:¥|￥|CNY|RMB|人民币)\s*(\d[\d,]*(?:\.\d+)?)\s*(万)?/i);
+  const suffix = text.match(/(\d[\d,]*(?:\.\d+)?)\s*(万)?\s*(?:元|块|CNY|RMB|人民币)/i);
+  let amount;
+  const match = prefix || suffix;
+  if (match) {
+    amount = Number(match[1].replaceAll(',', ''));
+    if (match[2]) amount *= 10000;
+  } else {
+    const numbers = [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((item) => Number(item[0].replaceAll(',', '')));
+    if (numbers.length !== 1) {
+      return { ok: false, reason: '无法唯一识别预算金额，请写成“5000 元”或“人均 1000 元”' };
+    }
+    [amount] = numbers;
+  }
+  if (!Number.isFinite(amount) || amount < 0) return { ok: false, reason: '预算金额不是有效数字' };
+  const perPerson = /(人均|每人|每个人|每位|\/人|一人)/.test(text);
+  return { ok: true, amount, scope: perPerson ? 'perPerson' : 'total' };
+}
+
+function parsePlanningWalkLimit(value) {
+  const text = planningText(value);
+  if (!text) return null;
+  const matches = [...text.matchAll(/\d+(?:\.\d+)?\s*(?:万)?\s*(?:公里|km|千米|步)/gi)];
+  if (matches.length > 1 && /(每天|每日)/.test(text) && /(总|全程)/.test(text)) {
+    return { ok: false, reason: '同时出现每天与全程步行限制，无法确定按天还是按全程核对' };
+  }
+  const match = text.match(/(\d+(?:\.\d+)?)\s*(万)?\s*(公里|km|千米|步)/i);
+  if (!match) return { ok: false, reason: '无法识别步行上限，请写成“8 公里”或“10000 步”' };
+  let amount = Number(match[1]);
+  if (match[2]) amount *= 10000;
+  const unit = match[3].toLowerCase();
+  if (!Number.isFinite(amount) || amount < 0) return { ok: false, reason: '步行上限不是有效数字' };
+  if (unit === '步') return { ok: true, km: amount * 0.7 / 1000, source: `${Math.round(amount)} 步` };
+  return { ok: true, km: amount, source: `${amount} 公里` };
+}
+
+function auditSummary(checks, manual, advisory, planId, date) {
+  const counts = { pass: 0, fail: 0, unverified: 0, manual: manual.length, advisory: advisory.length };
+  for (const check of checks) counts[check.status] += 1;
+  const autoStatus = counts.fail > 0 ? 'fail' : counts.unverified > 0 ? 'unverified' : 'pass';
+  const status = autoStatus === 'fail'
+    ? 'fail'
+    : autoStatus === 'unverified'
+      ? 'unverified'
+      : manual.length
+        ? 'partial'
+        : 'pass';
+  return { status, complete: status === 'pass', autoStatus, counts, checks, manual, advisory, planId, date };
+}
+
+export function auditPlanAgainstPlanning(plan, trip) {
+  if (!plan || !trip?.planning) return null;
+  const planning = trip.planning;
+  const model = trip.routeModel ?? {};
+  const places = model.places ?? {};
+  const stages = Array.isArray(model.stages) ? model.stages : [];
+  const events = Array.isArray(plan.itinerary) ? plan.itinerary : [];
+  const checks = [];
+  const manual = [];
+  const advisory = [];
+  const add = (id, label, status, detail) => checks.push({ id, label, status, detail });
+  const stageDays = stages.map((stage) => (Number.isInteger(stage.day) ? stage.day : 1));
+  const plannedDays = Number.isInteger(planning.days) && planning.days >= 1 ? planning.days : 1;
+  const dayGroups = new Map();
+  for (const event of events) {
+    if (!Number.isInteger(event?.day)) continue;
+    if (!dayGroups.has(event.day)) dayGroups.set(event.day, []);
+    dayGroups.get(event.day).push(event);
+  }
+
+  const missingDays = Array.from({ length: plannedDays }, (_, index) => index + 1)
+    .filter((day) => !stageDays.includes(day));
+  const extraDays = [...new Set(stageDays)].filter((day) => day > plannedDays);
+  if (missingDays.length || extraDays.length) {
+    const parts = [];
+    if (missingDays.length) parts.push(`缺少第 ${missingDays.join('、')} 天`);
+    if (extraDays.length) parts.push(`多出第 ${extraDays.join('、')} 天`);
+    add('days', '行程天数覆盖', 'fail', `行程为 ${plannedDays} 天，模型${parts.join('，')}`);
+  } else {
+    add('days', '行程天数覆盖', 'pass', `第 1–${plannedDays} 天都有路线阶段`);
+  }
+
+  const dateIssues = [];
+  for (const event of events) {
+    if (!Number.isInteger(event?.day) || !event.date) {
+      dateIssues.push('存在没有日期的事件');
+      break;
+    }
+    const expected = dateForDay(trip.date, event.day);
+    if (!expected || event.date !== expected) {
+      dateIssues.push(`第 ${event.day} 天日期应为 ${expected ?? '有效日期'}`);
+    }
+  }
+  if (!events.length) add('dates', '逐日日期', 'unverified', '方案没有行程事件');
+  else if (dateIssues.length) add('dates', '逐日日期', 'fail', [...new Set(dateIssues)].slice(0, 3).join('；'));
+  else add('dates', '逐日日期', 'pass', `所有事件日期与 ${trip.date} 的第 day 天一致`);
+
+  const timeIssueList = (limit, mode) => {
+    const issues = [];
+    for (let day = 1; day <= plannedDays; day += 1) {
+      for (const event of dayGroups.get(day) ?? []) {
+        const range = planningTimeRange(event.time);
+        if (!range) {
+          issues.push(`第 ${day} 天「${event.title || '未命名事件'}」的时间无法解析`);
+          continue;
+        }
+        const actual = mode === 'start' ? range.start : range.end;
+        const violates = mode === 'start' ? actual < limit : actual > limit;
+        if (violates) {
+          issues.push(`第 ${day} 天「${event.title || '未命名事件'}」${formatClock(actual)} ${mode === 'start' ? '早于' : '晚于'} ${formatClock(limit)}`);
+        }
+      }
+    }
+    return issues;
+  };
+
+  const dailyStart = planningClock(planning.dailyStart);
+  if (planningText(planning.dailyStart)) {
+    if (dailyStart === undefined) add('dailyStart', '每天可出发时间', 'unverified', '无法解析为 HH:MM');
+    else {
+      const issues = timeIssueList(dailyStart, 'start');
+      if (issues.length) add('dailyStart', '每天可出发时间', 'fail', issues.slice(0, 3).join('；'));
+      else add('dailyStart', '每天可出发时间', 'pass', `所有行程事件均不早于 ${formatClock(dailyStart)}`);
+    }
+  }
+
+  const dailyEnd = planningClock(planning.dailyEnd);
+  if (planningText(planning.dailyEnd)) {
+    if (dailyEnd === undefined) add('dailyEnd', '每天最晚结束', 'unverified', '无法解析为 HH:MM');
+    else {
+      const issues = timeIssueList(dailyEnd, 'end');
+      if (issues.length) add('dailyEnd', '每天最晚结束', 'fail', issues.slice(0, 3).join('；'));
+      else add('dailyEnd', '每天最晚结束', 'pass', `所有行程事件均不晚于 ${formatClock(dailyEnd)}`);
+    }
+  }
+
+  const arrivalText = planningText(planning.arrival);
+  if (arrivalText) {
+    const arrival = /(前一天|提前一天|前一晚|前天)/.test(arrivalText) ? undefined : planningClock(arrivalText);
+    const dayOneStages = stages.filter((stage) => (Number.isInteger(stage.day) ? stage.day : 1) === 1);
+    if (arrival === undefined) add('arrival', '到达时间', 'unverified', '未写明可直接核对的 HH:MM 到达时间');
+    else if (!dayOneStages.length) add('arrival', '到达时间', 'unverified', '模型没有第 1 天阶段');
+    else {
+      const stageStarts = dayOneStages.map((stage) => parseClock(stage.startAt, `${stage.id}.startAt`));
+      const earliest = Math.min(...stageStarts);
+      if (earliest < arrival) {
+        add('arrival', '到达时间', 'fail', `第 1 天最早阶段 ${formatClock(earliest)} 早于到达时间 ${formatClock(arrival)}`);
+      } else {
+        add('arrival', '到达时间', 'pass', `第 1 天最早阶段 ${formatClock(earliest)} 不早于到达时间 ${formatClock(arrival)}`);
+      }
+    }
+  }
+
+  const returnText = planningText(planning.returnBy);
+  if (returnText) {
+    const returnBy = /(次日|第二天|凌晨|跨夜)/.test(returnText) ? undefined : planningClock(returnText);
+    const lastDay = Math.max(plannedDays, ...stageDays.filter(Number.isInteger));
+    const ranges = (dayGroups.get(lastDay) ?? []).map((event) => planningTimeRange(event.time)).filter(Boolean);
+    if (returnBy === undefined) add('returnBy', '返程 / 最晚结束', 'unverified', '未写明可直接核对的当天 HH:MM 结束时间');
+    else if (!ranges.length) add('returnBy', '返程 / 最晚结束', 'unverified', '最后一天没有可核对时间的行程事件');
+    else {
+      const latest = Math.max(...ranges.map((range) => range.end));
+      if (latest > returnBy) {
+        add('returnBy', '返程 / 最晚结束', 'fail', `最后一天最晚事件结束 ${formatClock(latest)} 晚于限制 ${formatClock(returnBy)}`);
+      } else {
+        add('returnBy', '返程 / 最晚结束', 'pass', `最后一天最晚事件结束 ${formatClock(latest)} 不晚于 ${formatClock(returnBy)}（仅核对已列事件）`);
+      }
+    }
+  }
+
+  const budget = parsePlanningBudget(planning.budget);
+  if (budget) {
+    if (!budget.ok) add('budget', '预算', 'unverified', budget.reason);
+    else {
+      const headcount = (Number(planning.adults) || 0) + (Number(planning.children) || 0) + (Number(planning.elderly) || 0);
+      let actual;
+      let basis;
+      if (budget.scope === 'perPerson') {
+        actual = Number(plan.costCnyPerPerson);
+        basis = `人均约 ¥${actual}`;
+      } else if (headcount > 0 && Number.isFinite(Number(plan.costCnyPerPerson))) {
+        actual = Number(plan.costCnyPerPerson) * headcount;
+        basis = `${headcount} 人 × 人均约 ¥${Number(plan.costCnyPerPerson)}`;
+      } else {
+        actual = Number(plan.costCnyGroup);
+        basis = `方案团队总计约 ¥${actual}`;
+      }
+      if (!Number.isFinite(actual)) add('budget', '预算', 'unverified', '方案没有可比较的人民币费用');
+      else {
+        const estimate = budget.scope === 'perPerson' ? `预计人均约 ¥${actual}` : `预计 ${basis}`;
+        if (actual > budget.amount + 0.5) add('budget', '预算', 'fail', `${estimate}，超过预算 ¥${budget.amount}${budget.scope === 'perPerson' ? '/人' : ''}`);
+        else add('budget', '预算', 'pass', `${estimate}，不超过预算 ¥${budget.amount}${budget.scope === 'perPerson' ? '/人' : ''}`);
+      }
+    }
+  }
+
+  const walkLimit = parsePlanningWalkLimit(planning.walkLimit);
+  if (walkLimit) {
+    if (!walkLimit.ok) add('walkLimit', '每天步行上限', 'unverified', walkLimit.reason);
+    else {
+      const stepsByDay = new Map();
+      for (const event of events) {
+        if (!Number.isInteger(event?.day)) continue;
+        const steps = Number(event.stepsFromPrev) || 0;
+        stepsByDay.set(event.day, (stepsByDay.get(event.day) ?? 0) + steps);
+      }
+      let worstDay = 1;
+      let worstSteps = 0;
+      for (let day = 1; day <= plannedDays; day += 1) {
+        const steps = stepsByDay.get(day) ?? 0;
+        if (steps > worstSteps) {
+          worstSteps = steps;
+          worstDay = day;
+        }
+      }
+      const worstKm = worstSteps * 0.7 / 1000;
+      const detail = `最高第 ${worstDay} 天约 ${worstSteps.toLocaleString('zh-CN')} 步（按每步 0.7 米约 ${worstKm.toFixed(1)} 公里，上限 ${walkLimit.source}）`;
+      if (worstKm > walkLimit.km + 1e-9) add('walkLimit', '每天步行上限', 'fail', `${detail}，超过上限`);
+      else add('walkLimit', '每天步行上限', 'pass', detail);
+    }
+  }
+
+  const visitedIds = new Set(stages.flatMap((stage) => Array.isArray(stage.places) ? stage.places : []));
+  const visitedNames = [...visitedIds].map((id) => normalizePlanningName(places[id]?.name)).filter(Boolean);
+  const mustSeeTerms = requirementTerms(planning.mustSee);
+  if (mustSeeTerms.length) {
+    const unmatched = mustSeeTerms.filter((term) => !termMatchesNames(term, visitedNames));
+    if (unmatched.length) add('mustSee', '必去 / 必做', 'unverified', `未能在已安排地点名称中对应：${unmatched.slice(0, 6).join('、')}`);
+    else add('mustSee', '必去 / 必做', 'pass', `必去 / 必做项均按名称匹配到已安排地点：${mustSeeTerms.join('、')}`);
+  }
+
+  const mustAvoidTerms = requirementTerms(planning.mustAvoid);
+  if (mustAvoidTerms.length) {
+    const conflicts = mustAvoidTerms.filter((term) => termMatchesNames(term, visitedNames));
+    if (conflicts.length) add('mustAvoid', '避开项', 'fail', `已安排地点与避开项名称冲突：${conflicts.join('、')}`);
+    else add('mustAvoid', '避开项', 'unverified', `未发现与“${mustAvoidTerms.slice(0, 6).join('、')}”同名或包含的地名，但无法确认是否避开同类体验`);
+  }
+
+  const manualValue = (value) => planningText(value).slice(0, 240);
+  const addManual = (id, label, value) => {
+    if (manualValue(value)) manual.push({ id, label, value: manualValue(value) });
+  };
+  addManual('origin', '出发城市 / 集合点', planning.origin);
+  if (Number(planning.children) > 0) addManual('children', '儿童同行', `${planning.children} 位儿童`);
+  if (Number(planning.elderly) > 0) addManual('elderly', '老人同行', `${planning.elderly} 位老人`);
+  addManual('travelersNote', '儿童年龄 / 同行人行动说明', planning.travelersNote);
+  addManual('travelers', '同行与起点说明', planning.travelers);
+  addManual('accommodation', '住宿地点 / 区域', planning.accommodation);
+  addManual('transport', '当地交通偏好', planning.transport);
+  addManual('diet', '饮食限制 / 过敏', planning.diet);
+  addManual('mobility', '行动 / 健康限制', planning.mobility);
+  addManual('fixedPlans', '固定安排 / 已预约', planning.fixedPlans);
+
+  const addAdvisory = (id, label, value) => {
+    if (planningText(value)) advisory.push({ id, label, value: manualValue(value) });
+  };
+  addAdvisory('pace', '旅行节奏', { relaxed: '轻松', balanced: '适中', packed: '紧凑' }[planning.pace] || planning.pace);
+  addAdvisory('interests', '兴趣偏好', planning.interests);
+  addAdvisory('preferences', '其他偏好', planning.preferences);
+
+  return auditSummary(checks, manual, advisory, plan.id || null, trip.date || null);
+}
+
 export const plannerInternals = {
   parseClock,
   formatClock,

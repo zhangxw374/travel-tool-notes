@@ -206,7 +206,8 @@ dialog.sheet::backdrop {
 }
 
 .web-field input,
-.web-field textarea {
+.web-field textarea,
+.web-field select {
   width: 100%;
   box-sizing: border-box;
   padding: 9px 11px;
@@ -241,6 +242,37 @@ dialog.sheet::backdrop {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
   gap: 0 14px;
+}
+
+.web-form-grid.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.web-more {
+  margin: 2px 0 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.web-more > summary {
+  padding: 2px 0 11px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.6;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+
+.web-more[open] > summary {
+  padding-bottom: 12px;
+}
+
+@media (max-width: 600px) {
+  #new-trip-form .web-form-grid,
+  #new-trip-form .web-form-grid.is-three {
+    grid-template-columns: 1fr;
+  }
 }
 
 .web-form-error {

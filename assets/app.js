@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1415';
+} from './models.js?v=20261231-1430';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,7 +24,7 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1415';
+} from './sync.js?v=20261231-1430';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -112,6 +112,36 @@ const MAP_STAGE_COLORS = [
   '#6b7f99',
   '#8a6fa8',
   '#7a8a4b',
+];
+
+const PACE_LABELS = {
+  relaxed: '轻松',
+  balanced: '适中',
+  packed: '紧凑',
+};
+
+const PLANNING_FIELD_NAMES = [
+  'days',
+  'origin',
+  'adults',
+  'children',
+  'elderly',
+  'travelersNote',
+  'arrival',
+  'returnBy',
+  'dailyStart',
+  'dailyEnd',
+  'pace',
+  'budget',
+  'mustSee',
+  'mustAvoid',
+  'interests',
+  'accommodation',
+  'diet',
+  'mobility',
+  'transport',
+  'walkLimit',
+  'fixedPlans',
 ];
 
 const EVIDENCE_STATUS = {
@@ -335,6 +365,89 @@ function eggTartSvg(size = 22) {
 </svg>`;
 }
 
+function normalizePlanning(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const text = (key, max) => (typeof source[key] === 'string' ? source[key].trim().slice(0, max) : '');
+  const number = (key, fallback, min, max) => {
+    const value = Number(source[key]);
+    if (!Number.isFinite(value)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(value)));
+  };
+  return {
+    days: number('days', 1, 1, 30),
+    origin: text('origin', 160),
+    adults: number('adults', 1, 0, 30),
+    children: number('children', 0, 0, 20),
+    elderly: number('elderly', 0, 0, 20),
+    travelersNote: text('travelersNote', 300),
+    arrival: text('arrival', 200),
+    returnBy: text('returnBy', 200),
+    dailyStart: text('dailyStart', 20),
+    dailyEnd: text('dailyEnd', 20),
+    pace: Object.prototype.hasOwnProperty.call(PACE_LABELS, source.pace) ? source.pace : 'balanced',
+    budget: text('budget', 200),
+    mustSee: text('mustSee', 1000),
+    mustAvoid: text('mustAvoid', 600),
+    interests: text('interests', 600),
+    accommodation: text('accommodation', 300),
+    diet: text('diet', 300),
+    mobility: text('mobility', 300),
+    transport: text('transport', 300),
+    walkLimit: text('walkLimit', 200),
+    fixedPlans: text('fixedPlans', 1000),
+    preferences: text('preferences', 1000),
+    travelers: text('travelers', 600),
+  };
+}
+
+function planningToConstraints(rawPlanning) {
+  const planning = normalizePlanning(rawPlanning);
+  const constraints = [];
+  const add = (id, label, parts) => {
+    const value = parts.filter(Boolean).join('；').trim().slice(0, 700);
+    if (value) constraints.push({ id, label, value });
+  };
+  const party = [];
+  if (planning.origin) party.push(`从${planning.origin}出发`);
+  const counts = [];
+  if (planning.adults) counts.push(`${planning.adults} 位成人`);
+  if (planning.children) counts.push(`${planning.children} 位儿童`);
+  if (planning.elderly) counts.push(`${planning.elderly} 位老人`);
+  if (counts.length) party.push(counts.join('、'));
+  if (planning.travelersNote) party.push(planning.travelersNote);
+  if (planning.travelers) party.push(planning.travelers);
+  add('party', '同行与起点', party);
+
+  const timing = [];
+  if (planning.days > 1) timing.push(`${planning.days} 天行程`);
+  if (planning.arrival) timing.push(`到达：${planning.arrival}`);
+  if (planning.dailyStart || planning.dailyEnd) {
+    timing.push(`每日时间：${planning.dailyStart || '待定'}–${planning.dailyEnd || '待定'}`);
+  }
+  if (planning.returnBy) timing.push(`返程/最晚结束：${planning.returnBy}`);
+  timing.push(`节奏：${PACE_LABELS[planning.pace]}`);
+  add('timing', '行程时间与节奏', timing);
+
+  add('budget', '预算', [planning.budget]);
+  add('interests', '兴趣与取舍', [
+    planning.mustSee ? `必去/必做：${planning.mustSee}` : '',
+    planning.mustAvoid ? `避开：${planning.mustAvoid}` : '',
+    planning.interests ? `兴趣：${planning.interests}` : '',
+  ]);
+  add('stay-transport', '住宿与交通', [
+    planning.accommodation ? `住宿：${planning.accommodation}` : '',
+    planning.transport ? `当地交通：${planning.transport}` : '',
+    planning.walkLimit ? `步行上限：${planning.walkLimit}` : '',
+  ]);
+  add('needs', '饮食与行动', [
+    planning.diet ? `饮食：${planning.diet}` : '',
+    planning.mobility ? `行动/健康：${planning.mobility}` : '',
+  ]);
+  add('fixed', '固定安排', [planning.fixedPlans]);
+  add('preferences', '其他偏好', [planning.preferences]);
+  return constraints;
+}
+
 function normalizeTrip(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('行程必须是一个对象。');
   const id = String(raw.id || '').trim();
@@ -347,6 +460,9 @@ function normalizeTrip(raw) {
   const trip = { ...raw, id, title, date };
   trip.summary = typeof raw.summary === 'string' ? raw.summary : '';
   trip.destination = typeof raw.destination === 'string' ? raw.destination : '';
+  trip.planning = raw.planning && typeof raw.planning === 'object' && !Array.isArray(raw.planning)
+    ? normalizePlanning(raw.planning)
+    : null;
   for (const key of ['plans', 'itinerary', 'evidence', 'gaps', 'constraints', 'chat']) {
     if (!Array.isArray(raw[key])) trip[key] = [];
     else trip[key] = raw[key].filter((item) => item && typeof item === 'object');
@@ -1323,6 +1439,12 @@ function buildTripContext(trip) {
     label: clipText(item?.label || '', 80),
     value: clipText(item?.value || '', 600),
   }));
+  const planning = trip.planning
+    ? Object.fromEntries(Object.entries(trip.planning).map(([key, value]) => [
+      key,
+      typeof value === 'string' ? clipText(value, ['mustSee', 'fixedPlans', 'preferences'].includes(key) ? 1000 : 400) : value,
+    ]))
+    : null;
   const itinerary = (Array.isArray(trip.itinerary) ? trip.itinerary : []).slice(0, 80).map((step) => ({
     time: step?.time || '',
     title: clipText(step?.title || '', 120),
@@ -1371,6 +1493,7 @@ function buildTripContext(trip) {
     date: trip.date,
     summary: clipText(trip.summary || '', 1200),
     constraints,
+    planning,
     pointsCovered: trip.pointsCovered ?? null,
     pointsTotal: trip.pointsTotal ?? null,
     solverStatus: trip.solver?.status || null,
@@ -1499,7 +1622,7 @@ const AI_TOOLS = [
   },
   {
     name: 'create_trip',
-    description: '新建一趟独立旅行并切换为当前行程。仅在用户明确要求新建旅行时使用。会把当前请求移到新对话中。一次请求最多新建一趟。',
+    description: '新建一趟独立旅行并切换为当前行程。仅在用户明确要求新建旅行时使用。会把当前请求移到新对话中。一次请求最多新建一趟。请尽量从用户请求中一并提取行程天数、出发地、同行人、预算、时间限制、兴趣和必避等条件。',
     parameters: {
       type: 'object',
       properties: {
@@ -1507,6 +1630,27 @@ const AI_TOOLS = [
         date: { type: 'string', description: '出发日期，格式 YYYY-MM-DD' },
         destination: { type: 'string', description: '目的地城市或地区' },
         summary: { type: 'string', description: '一句话需求摘要' },
+        days: { type: 'integer', minimum: 1, maximum: 30, description: '行程天数，默认 1' },
+        origin: { type: 'string', description: '出发城市或集合点，可选' },
+        adults: { type: 'integer', minimum: 0, maximum: 30, description: '成人数量' },
+        children: { type: 'integer', minimum: 0, maximum: 20, description: '儿童数量' },
+        elderly: { type: 'integer', minimum: 0, maximum: 20, description: '老人数量' },
+        travelersNote: { type: 'string', description: '儿童年龄或同行人行动说明，可选' },
+        arrival: { type: 'string', description: '怎么去、到达方式和时间，可选' },
+        returnBy: { type: 'string', description: '怎么回、最晚结束时间或返程限制，可选' },
+        dailyStart: { type: 'string', description: '每天可出发时间，可选' },
+        dailyEnd: { type: 'string', description: '每天最晚结束时间，可选' },
+        pace: { type: 'string', enum: ['relaxed', 'balanced', 'packed'], description: '旅行节奏：轻松/适中/紧凑' },
+        budget: { type: 'string', description: '总预算或人均预算，可选' },
+        mustSee: { type: 'string', description: '必去或必做，可选' },
+        mustAvoid: { type: 'string', description: '不想去或需要避开的，可选' },
+        interests: { type: 'string', description: '兴趣偏好，可选' },
+        accommodation: { type: 'string', description: '住宿酒店或区域，可选' },
+        diet: { type: 'string', description: '饮食限制或过敏，可选' },
+        mobility: { type: 'string', description: '行动或健康限制，可选' },
+        transport: { type: 'string', description: '当地交通偏好，可选' },
+        walkLimit: { type: 'string', description: '每天最多步行，可选' },
+        fixedPlans: { type: 'string', description: '固定安排或已预约，可选' },
         constraints: {
           type: 'array',
           description: '同行、起点、预算、偏好等约束；没有可留空',
@@ -1855,6 +1999,27 @@ async function executeAiTool(name, args, entry) {
           constraints: args.constraints,
           travelers: args.travelers,
           preferences: args.preferences,
+          days: args.days,
+          origin: args.origin,
+          adults: args.adults,
+          children: args.children,
+          elderly: args.elderly,
+          travelersNote: args.travelersNote,
+          arrival: args.arrival,
+          returnBy: args.returnBy,
+          dailyStart: args.dailyStart,
+          dailyEnd: args.dailyEnd,
+          pace: args.pace,
+          budget: args.budget,
+          mustSee: args.mustSee,
+          mustAvoid: args.mustAvoid,
+          interests: args.interests,
+          accommodation: args.accommodation,
+          diet: args.diet,
+          mobility: args.mobility,
+          transport: args.transport,
+          walkLimit: args.walkLimit,
+          fixedPlans: args.fixedPlans,
         });
         let movedRequest = false;
         if (entry.triggerMessageId && Array.isArray(trip.chat)) {
@@ -2715,6 +2880,7 @@ function openNewTripDialog() {
   newTripForm.reset();
   newTripError.textContent = '';
   newTripDialog.showModal();
+  newTripDialog.scrollTop = 0;
 }
 
 function openImportDialog() {
@@ -2866,6 +3032,10 @@ function createTripFromValues(values) {
   const destination = String(values?.destination || '').trim().slice(0, 80);
   const travelers = String(values?.travelers || '').trim();
   const preferences = String(values?.preferences || '').trim();
+  const planning = normalizePlanning(values || {});
+  const hasStructuredPlanning = PLANNING_FIELD_NAMES.some((key) => (
+    values?.[key] !== undefined && values?.[key] !== null && values?.[key] !== ''
+  ));
   if (!title) throw new Error('请填写行程名称。');
   if (!validDateText(date)) throw new Error('请填写有效的日期。');
 
@@ -2878,20 +3048,24 @@ function createTripFromValues(values) {
   }
   clearTripTombstone(id);
 
-  const constraints = [];
-  if (travelers) constraints.push({ id: 'travelers', label: '同行与起点', value: travelers });
-  if (preferences) constraints.push({ id: 'preferences', label: '偏好与约束', value: preferences });
+  const constraints = hasStructuredPlanning ? planningToConstraints(planning) : [];
+  if (!hasStructuredPlanning) {
+    if (travelers) constraints.push({ id: 'travelers', label: '同行与起点', value: travelers });
+    if (preferences) constraints.push({ id: 'preferences', label: '偏好与约束', value: preferences });
+  }
   for (const item of Array.isArray(values?.constraints) ? values.constraints : []) {
     if (!item || typeof item !== 'object') continue;
     const label = String(item.label || '').trim().slice(0, 80);
     const value = String(item.value || '').trim().slice(0, 600);
     if (!label || !value) continue;
-    constraints.push({ id: `constraint-${constraints.length + 1}`, label, value });
+    if (!constraints.some((existing) => existing.label === label && existing.value === value)) {
+      constraints.push({ id: `constraint-${constraints.length + 1}`, label, value });
+    }
   }
-  const summaryBits = [];
-  if (travelers) summaryBits.push(`同行与起点：${travelers}`);
-  if (preferences) summaryBits.push(`偏好与约束：${preferences}`);
-  const summary = String(values?.summary || '').trim() || summaryBits.join('；');
+  const summary = String(values?.summary || '').trim()
+    || (hasStructuredPlanning
+      ? (destination ? `我想规划${planning.days > 1 ? ` ${planning.days} 天` : ''}的${destination}行程。` : '')
+      : [travelers ? `同行与起点：${travelers}` : '', preferences ? `偏好与约束：${preferences}` : ''].filter(Boolean).join('；'));
   const now = new Date().toISOString();
 
   const trip = normalizeTrip({
@@ -2901,6 +3075,7 @@ function createTripFromValues(values) {
     date,
     summary,
     constraints,
+    planning: hasStructuredPlanning ? planning : null,
     plans: [],
     itinerary: [],
     evidence: [],
@@ -2928,7 +3103,27 @@ function createBlankTrip(formData) {
     title: formData.get('title'),
     date: formData.get('date'),
     destination: formData.get('destination'),
-    travelers: formData.get('travelers'),
+    days: formData.get('days'),
+    origin: formData.get('origin'),
+    adults: formData.get('adults'),
+    children: formData.get('children'),
+    elderly: formData.get('elderly'),
+    travelersNote: formData.get('travelersNote'),
+    arrival: formData.get('arrival'),
+    returnBy: formData.get('returnBy'),
+    dailyStart: formData.get('dailyStart'),
+    dailyEnd: formData.get('dailyEnd'),
+    pace: formData.get('pace'),
+    budget: formData.get('budget'),
+    mustSee: formData.get('mustSee'),
+    mustAvoid: formData.get('mustAvoid'),
+    interests: formData.get('interests'),
+    accommodation: formData.get('accommodation'),
+    diet: formData.get('diet'),
+    mobility: formData.get('mobility'),
+    transport: formData.get('transport'),
+    walkLimit: formData.get('walkLimit'),
+    fixedPlans: formData.get('fixedPlans'),
     preferences: formData.get('preferences'),
   });
 }

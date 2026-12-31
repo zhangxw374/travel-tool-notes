@@ -8,10 +8,10 @@
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <!-- 发布静态资源时同步更新 ?v=...，避免 GitHub Pages 的缓存继续返回旧文件。 -->
-  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20261231-1415">
-  <link rel="stylesheet" href="./assets/base.css?v=20261231-1415">
-  <link rel="stylesheet" href="./assets/site.css?v=20261231-1415">
-  <link rel="stylesheet" href="./assets/chat.css?v=20261231-1415">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20261231-1430">
+  <link rel="stylesheet" href="./assets/base.css?v=20261231-1430">
+  <link rel="stylesheet" href="./assets/site.css?v=20261231-1430">
+  <link rel="stylesheet" href="./assets/chat.css?v=20261231-1430">
 </head>
 <body>
   <div id="app">
@@ -32,30 +32,132 @@
         </div>
         <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
       </div>
-      <p class="sheet-intro">只建立一张空白的行程档案，不会复制或继承现有行程的日期、同行者、证据和路线。之后的路线模型可以从 AI 或 JSON 导入。</p>
+      <p class="sheet-intro">填写你能确定的条件；不确定的可以留空，让 AI 在对话里追问或查证。这里只建立行程档案，不会复制或继承其他行程的日期、同行者、证据和路线。</p>
       <form id="new-trip-form">
         <label class="web-field">
           <span>行程名称</span>
           <input id="new-trip-title-input" name="title" maxlength="80" autocomplete="off" required placeholder="例如：成都周末" autofocus>
         </label>
+        <label class="web-field">
+          <span>目的地（城市 / 区域）</span>
+          <input id="new-trip-destination-input" name="destination" maxlength="80" autocomplete="off" placeholder="例如：成都、澳门、京都">
+        </label>
         <div class="web-form-grid">
           <label class="web-field">
-            <span>目的地</span>
-            <input id="new-trip-destination-input" name="destination" maxlength="80" autocomplete="off" placeholder="例如：成都">
+            <span>出发日期</span>
+            <input id="new-trip-date-input" name="date" type="date" required>
           </label>
           <label class="web-field">
-            <span>日期</span>
-            <input id="new-trip-date-input" name="date" type="date" required>
+            <span>行程天数</span>
+            <input id="new-trip-days-input" name="days" type="number" min="1" max="30" step="1" value="1" required>
           </label>
         </div>
         <label class="web-field">
-          <span>同行与起点</span>
-          <textarea id="new-trip-travelers-input" name="travelers" rows="2" placeholder="例如：2 人，从上海站出发"></textarea>
+          <span>出发城市 / 集合点</span>
+          <input id="new-trip-origin-input" name="origin" maxlength="160" autocomplete="off" placeholder="例如：上海虹桥站、成都东站、酒店">
         </label>
+        <div class="web-form-grid is-three">
+          <label class="web-field">
+            <span>成人</span>
+            <input id="new-trip-adults-input" name="adults" type="number" min="0" max="30" step="1" value="1">
+          </label>
+          <label class="web-field">
+            <span>儿童</span>
+            <input id="new-trip-children-input" name="children" type="number" min="0" max="20" step="1" value="0">
+          </label>
+          <label class="web-field">
+            <span>老人</span>
+            <input id="new-trip-elderly-input" name="elderly" type="number" min="0" max="20" step="1" value="0">
+          </label>
+        </div>
         <label class="web-field">
-          <span>偏好与约束</span>
-          <textarea id="new-trip-preferences-input" name="preferences" rows="3" placeholder="例如：预算每人 500 元；不想爬山；至少 1 人不吃辣"></textarea>
+          <span>儿童年龄 / 同行人行动说明</span>
+          <input id="new-trip-travelers-note-input" name="travelersNote" maxlength="300" autocomplete="off" placeholder="例如：1 个 5 岁孩子；老人膝盖不好，少走楼梯">
         </label>
+        <div class="web-form-grid">
+          <label class="web-field">
+            <span>旅行节奏</span>
+            <select id="new-trip-pace-input" name="pace">
+              <option value="relaxed">轻松（每天少安排）</option>
+              <option value="balanced" selected>适中</option>
+              <option value="packed">紧凑（尽量多看）</option>
+            </select>
+          </label>
+          <label class="web-field">
+            <span>预算</span>
+            <input id="new-trip-budget-input" name="budget" maxlength="200" autocomplete="off" placeholder="例如：2 人共 3000 元">
+          </label>
+        </div>
+        <details class="web-more" open>
+          <summary>时间与交通（可选）</summary>
+          <div class="web-form-grid">
+            <label class="web-field">
+              <span>怎么去 / 到达时间</span>
+              <input id="new-trip-arrival-input" name="arrival" maxlength="200" autocomplete="off" placeholder="例如：09:40 到成都东站">
+            </label>
+            <label class="web-field">
+              <span>怎么回 / 最晚结束</span>
+              <input id="new-trip-return-input" name="returnBy" maxlength="200" autocomplete="off" placeholder="例如：21:30 前回到酒店">
+            </label>
+          </div>
+          <div class="web-form-grid">
+            <label class="web-field">
+              <span>每天可出发时间</span>
+              <input id="new-trip-daily-start-input" name="dailyStart" maxlength="20" autocomplete="off" placeholder="例如：09:00">
+            </label>
+            <label class="web-field">
+              <span>每天最晚结束</span>
+              <input id="new-trip-daily-end-input" name="dailyEnd" maxlength="20" autocomplete="off" placeholder="例如：21:00">
+            </label>
+          </div>
+          <div class="web-form-grid">
+            <label class="web-field">
+              <span>当地交通偏好</span>
+              <input id="new-trip-transport-input" name="transport" maxlength="300" autocomplete="off" placeholder="例如：步行 + 公交，尽量不坐出租车">
+            </label>
+            <label class="web-field">
+              <span>每天最多步行</span>
+              <input id="new-trip-walk-limit-input" name="walkLimit" maxlength="200" autocomplete="off" placeholder="例如：8 公里或 1 万步">
+            </label>
+          </div>
+          <label class="web-field">
+            <span>住宿地点 / 区域</span>
+            <input id="new-trip-accommodation-input" name="accommodation" maxlength="300" autocomplete="off" placeholder="已订酒店名，或希望住在哪个区域">
+          </label>
+        </details>
+        <details class="web-more">
+          <summary>兴趣、饮食与行动限制（可选）</summary>
+          <label class="web-field">
+            <span>必去 / 必做</span>
+            <textarea id="new-trip-must-see-input" name="mustSee" rows="2" maxlength="1000" placeholder="例如：宽窄巷子、吃一顿火锅"></textarea>
+          </label>
+          <label class="web-field">
+            <span>不想去 / 避开</span>
+            <textarea id="new-trip-must-avoid-input" name="mustAvoid" rows="2" maxlength="600" placeholder="例如：不想爬山、不去网红排队店"></textarea>
+          </label>
+          <label class="web-field">
+            <span>兴趣偏好</span>
+            <textarea id="new-trip-interests-input" name="interests" rows="2" maxlength="600" placeholder="例如：美食、博物馆、摄影、夜景、购物"></textarea>
+          </label>
+          <div class="web-form-grid">
+            <label class="web-field">
+              <span>饮食限制 / 过敏</span>
+              <input id="new-trip-diet-input" name="diet" maxlength="300" autocomplete="off" placeholder="例如：不吃辣、素食、花生过敏">
+            </label>
+            <label class="web-field">
+              <span>行动 / 健康限制</span>
+              <input id="new-trip-mobility-input" name="mobility" maxlength="300" autocomplete="off" placeholder="例如：婴儿车、轮椅、不能久站">
+            </label>
+          </div>
+          <label class="web-field">
+            <span>固定安排 / 已预约</span>
+            <textarea id="new-trip-fixed-plans-input" name="fixedPlans" rows="2" maxlength="1000" placeholder="例如：周六 19:00 已订餐厅；必须参加朋友婚礼"></textarea>
+          </label>
+          <label class="web-field">
+            <span>其他偏好</span>
+            <textarea id="new-trip-preferences-input" name="preferences" rows="3" maxlength="1000" placeholder="例如：不想早起；希望每天下午有休息；想避开人流"></textarea>
+          </label>
+        </details>
         <p id="new-trip-error" class="web-form-error" role="alert"></p>
         <div class="sheet-actions">
           <button type="button" class="web-btn" data-close>取消</button>
@@ -276,7 +378,7 @@
   </dialog>
 
   <noscript>这个页面需要 JavaScript 来显示行程、运行求解器并连接模型。</noscript>
-  <script type="module" src="./assets/app.js?v=20261231-1415"></script>
+  <script type="module" src="./assets/app.js?v=20261231-1430"></script>
   <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes","githubOAuthClientId":"Ov23li5uf0SgfK2B3Tn4"}</script>
 </body>
 </html>

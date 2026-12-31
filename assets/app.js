@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1520';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1555';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1520';
+} from './models.js?v=20261231-1555';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,7 +24,7 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1520';
+} from './sync.js?v=20261231-1555';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -123,6 +123,8 @@ const PACE_LABELS = {
   balanced: '适中',
   packed: '紧凑',
 };
+
+const NEW_CONVERSATION_TITLE = '新对话';
 
 const AUDIT_STATUS_META = {
   pass: { label: '自动核对通过', tone: 'success' },
@@ -473,7 +475,7 @@ function planningToConstraints(rawPlanning) {
 function planningSummaryFor(destination, days) {
   const place = String(destination || '').trim();
   if (!place) return '';
-  return `我想规划${days > 1 ? ` ${days} 天` : ''}的${place}行程。`;
+  return `我想规划 ${days} 天的${place}行程。`;
 }
 
 function plannedDaysOf(trip) {
@@ -486,6 +488,72 @@ function tripDateDisplay(trip) {
   const days = plannedDaysOf(trip);
   const end = days > 1 ? shiftIsoDate(trip?.date, days - 1) : undefined;
   return end ? `${trip.date} 至 ${end} · ${days} 天` : String(trip?.date || '');
+}
+
+function localDateText(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function isBlankTripData(trip) {
+  if (!trip) return false;
+  if (trip.planning || trip.routeModel) return false;
+  if ([trip.destination, trip.summary].some((value) => String(value || '').trim())) return false;
+  return ['constraints', 'plans', 'itinerary', 'evidence', 'gaps'].every((key) => (
+    !Array.isArray(trip[key]) || trip[key].length === 0
+  ));
+}
+
+function isFreshConversation(trip) {
+  return Boolean(trip?.placeholder) && isBlankTripData(trip)
+    && !(Array.isArray(trip.chat) && trip.chat.length > 0);
+}
+
+function removeFreshPlaceholders(exceptId = null) {
+  if (!workspace || !Array.isArray(workspace.trips)) return;
+  const removing = workspace.trips.filter((trip) => trip.id !== exceptId && isFreshConversation(trip));
+  if (!removing.length) return;
+  const ids = new Set(removing.map((trip) => trip.id));
+  const remaining = workspace.trips.filter((trip) => !ids.has(trip.id));
+  if (!remaining.length) return;
+  workspace.trips = remaining;
+  for (const id of ids) {
+    addTripTombstone(id);
+    delete drafts[id];
+    imageDrafts.delete(id);
+  }
+  if (ids.has(workspace.activeTripId)) workspace.activeTripId = workspace.trips[0]?.id || null;
+  if (ids.has(selectedTripId)) selectedTripId = workspace.trips[0]?.id || null;
+}
+
+function createInitialWorkspace() {
+  const date = localDateText();
+  const id = `new-chat-${date}`;
+  return normalizeState({
+    schemaVersion: 1,
+    activeTripId: id,
+    trips: [{
+      id,
+      placeholder: true,
+      title: NEW_CONVERSATION_TITLE,
+      destination: '',
+      date,
+      summary: '',
+      constraints: [],
+      planning: null,
+      plans: [],
+      itinerary: [],
+      evidence: [],
+      gaps: [],
+      chat: [],
+      routeModel: null,
+      solver: null,
+      updatedAt: new Date().toISOString(),
+    }],
+    deletedTrips: [],
+  });
 }
 
 function currentPlanningConfirmationKeys(trip) {
@@ -602,7 +670,7 @@ function describePlanningAudit(audit) {
 
 function planningForEditor(trip) {
   if (trip?.planning) return normalizePlanning(trip.planning);
-  return normalizePlanning({ days: plannedDaysOf(trip), adults: 0 });
+  return normalizePlanning({ days: plannedDaysOf(trip), adults: isBlankTripData(trip) ? 1 : 0 });
 }
 
 function mergePlanningConstraints(existing, previousPlanning, nextPlanning) {
@@ -650,6 +718,8 @@ function normalizeTrip(raw) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`行程 ${id} 的 date 必须是 YYYY-MM-DD。`);
 
   const trip = { ...raw, id, title, date };
+  if (raw.placeholder === true) trip.placeholder = true;
+  else delete trip.placeholder;
   trip.summary = typeof raw.summary === 'string' ? raw.summary : '';
   trip.destination = typeof raw.destination === 'string' ? raw.destination : '';
   trip.planning = raw.planning && typeof raw.planning === 'object' && !Array.isArray(raw.planning)
@@ -731,6 +801,7 @@ function persistState() {
   if (!storageOK) return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
+    if (!cloudPollTimer && syncConfig?.autoSync) setupCloudAutoSync();
     if (!applyingCloudSync) scheduleCloudAutoSync();
     return true;
   } catch {
@@ -1029,7 +1100,7 @@ function sidebarTrips() {
 
 function renderConversationItem(trip) {
   const active = trip.id === selectedTripId;
-  const meta = [trip.destination, tripDateDisplay(trip)].filter(Boolean).join(' · ');
+  const meta = isBlankTripData(trip) ? '' : [trip.destination, tripDateDisplay(trip)].filter(Boolean).join(' · ');
   return `
 <div class="chat-conversation-row${active ? ' is-active' : ''}">
   <button type="button" class="chat-conversation${active ? ' is-active' : ''}" data-action="select-trip" data-trip-id="${esc(trip.id)}" aria-current="${active ? 'true' : 'false'}">
@@ -1074,6 +1145,17 @@ function renderPlanStartActions() {
       ? '<button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button>'
       : '<button type="button" class="web-btn" data-action="model-settings">配置 AI 模型</button>';
   return `<div class="tp-empty-actions">${aiAction}</div>`;
+}
+
+function renderFreshConversationActions() {
+  const ai = aiDisplayInfo();
+  const toolsEnabled = aiConfig?.toolsEnabled !== false;
+  const modelAction = !ai.ready
+    ? '<button type="button" class="web-btn" data-action="model-settings">配置 AI 模型</button>'
+    : !toolsEnabled
+      ? '<button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button>'
+      : '';
+  return `<div class="tp-empty-actions"><button type="button" class="web-btn web-btn-primary" data-action="edit-trip">填写旅行条件</button>${modelAction}</div>`;
 }
 
 function renderPlanningAudit(trip) {
@@ -1534,6 +1616,10 @@ function artifactPanel(trip, macau) {
 }
 
 function initialIntro(trip, hasPlans) {
+  if (isBlankTripData(trip)) return '这是新对话。直接告诉我目的地、出发日期和同行情况，或者先填写旅行条件。';
+  if (!trip.routeModel && !hasPlans) {
+    return '这趟旅行目前只有基本条件，还没有可计算的路线模型。点击下方按钮，让 AI 根据当前条件生成路线模型并求解。';
+  }
   if (trip.replanRequested) {
     return hasPlans
       ? '有未重算的新信息或模型改动，下面暂时仍是上一次的结果。输入“重新求解”更新。'
@@ -2376,6 +2462,7 @@ async function executeAiTool(name, args, entry) {
         entry.tripId = created.id;
         entry.createdTripId = created.id;
         pendingAi.set(created.id, entry);
+        removeFreshPlaceholders(created.id);
         persistState();
         render('top');
         result = {
@@ -2391,9 +2478,10 @@ async function executeAiTool(name, args, entry) {
       else {
         const changed = [];
         let needsSolve = false;
+        const wasBlankData = isBlankTripData(trip);
         const previousPlanning = trip.planning ? normalizePlanning(trip.planning) : null;
-        const wasAutoSummary = Boolean(previousPlanning)
-          && (!trip.summary || trip.summary === planningSummaryFor(trip.destination, previousPlanning.days));
+        const wasAutoSummary = wasBlankData || (Boolean(previousPlanning)
+          && (!trip.summary || trip.summary === planningSummaryFor(trip.destination, previousPlanning.days)));
         if (args.title !== undefined) {
           const title = String(args.title || '').trim().slice(0, 80);
           if (!title) throw new Error('行程名称不能为空。');
@@ -2447,6 +2535,7 @@ async function executeAiTool(name, args, entry) {
         if (!changed.length) result = fail('没有提供可更新的字段，或新值与当前内容相同。');
         else {
           if (needsSolve) trip.replanRequested = true;
+          delete trip.placeholder;
           trip.updatedAt = new Date().toISOString();
           persistState();
           const audit = currentPlanningAudit(trip);
@@ -2896,6 +2985,7 @@ function render(scrollMode = 'preserve') {
     message?.role !== 'user' ? index : found
   ), -1);
   const artifactHtml = hasArtifact ? renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) : '';
+  const fresh = isFreshConversation(trip);
   const mainInert = isNarrow() && sidebarOpen ? ' inert' : '';
   const aiDisplay = aiDisplayInfo();
   const pendingEntry = pendingAi.get(trip.id);
@@ -2913,23 +3003,23 @@ function render(scrollMode = 'preserve') {
   <div class="chat-avatar" aria-hidden="true">${COMPASS_MARK}</div>
   <div class="chat-assistant-body">
     <p class="chat-text">${esc(intro)}</p>
-    ${!hasArtifact ? renderPlanStartActions() : ''}
+    ${!hasArtifact ? (fresh ? renderFreshConversationActions() : renderPlanStartActions()) : ''}
     ${lastAssistantIndex < 0 ? artifactHtml : ''}
   </div>
 </article>`;
 
-  const summary = trip.summary?.trim() || `我想规划「${trip.title}」。`;
   const constraints = Array.isArray(trip.constraints) ? trip.constraints : [];
-  const userInitial = `
+  const summary = trip.summary?.trim() || '';
+  const userInitial = (summary || constraints.length) ? `
 <div class="chat-row chat-row-user">
   <div class="chat-user-bubble">
-    <p class="chat-text">${esc(summary)}</p>
+    <p class="chat-text">${esc(summary || `我想规划「${trip.title}」。`)}</p>
     ${constraints.length ? `<div class="chat-user-constraints">${constraints.map((item) => `<span class="chat-user-constraint"><b>${esc(item?.label || '')}</b>${esc(item?.value || '')}</span>`).join('')}</div>` : ''}
   </div>
-</div>`;
+</div>` : '';
 
   const draft = drafts[trip.id] || '';
-  const destinationMeta = [trip.destination, tripDateDisplay(trip)].filter(Boolean).join(' · ');
+  const destinationMeta = isBlankTripData(trip) ? '' : [trip.destination, tripDateDisplay(trip)].filter(Boolean).join(' · ');
   const storageLabel = storageOK ? '本机保存' : '仅本次会话';
 
   app.innerHTML = `
@@ -3374,6 +3464,7 @@ function handleRenameTripSubmit(event) {
     return;
   }
   trip.title = title;
+  delete trip.placeholder;
   touchTrip(trip);
   clearAiUndo();
   renameTripDialog.close();
@@ -3572,6 +3663,7 @@ function updateTripFromForm(trip, formData) {
   if (!title) throw new Error('请填写行程名称。');
   if (!validDateText(date)) throw new Error('请填写有效的日期。');
 
+  const wasBlankData = isBlankTripData(trip);
   const previousPlanning = trip.planning ? normalizePlanning(trip.planning) : null;
   const nextPlanning = normalizePlanning({
     ...normalizePlanning(planningValuesFromForm(formData)),
@@ -3579,8 +3671,8 @@ function updateTripFromForm(trip, formData) {
   });
   const changed = [];
   let needsSolve = false;
-  const summaryWasAuto = Boolean(previousPlanning)
-    && (!trip.summary || trip.summary === planningSummaryFor(trip.destination, previousPlanning.days));
+  const summaryWasAuto = wasBlankData || (Boolean(previousPlanning)
+    && (!trip.summary || trip.summary === planningSummaryFor(trip.destination, previousPlanning.days)));
 
   if (trip.title !== title) {
     trip.title = title;
@@ -3611,6 +3703,7 @@ function updateTripFromForm(trip, formData) {
   }
   if (!changed.length) return { trip, changed, needsSolve: false };
   if (needsSolve) trip.replanRequested = true;
+  delete trip.placeholder;
   touchTrip(trip);
   return { trip, changed, needsSolve };
 }
@@ -3670,6 +3763,7 @@ async function handleNewTripSubmit(event) {
       return;
     }
     const trip = createBlankTrip(formData);
+    removeFreshPlaceholders(trip.id);
     clearAiUndo();
     newTripForm.reset();
     newTripDialog.close();
@@ -3707,6 +3801,7 @@ function mergeImportedState(incoming) {
   selectedTripId = target;
   activeTab = 'plans';
   sidebarQuery = '';
+  removeFreshPlaceholders(target);
   if (isNarrow()) sidebarOpen = false;
   importDialog.close();
   const count = added + updated;
@@ -4478,6 +4573,11 @@ function applyCloudMergedWorkspace(merged) {
   } else {
     workspace.activeTripId = selectedTripId;
   }
+  removeFreshPlaceholders();
+  if (!workspace.trips.some((trip) => trip.id === selectedTripId)) {
+    selectedTripId = workspace.activeTripId;
+    activeTab = 'plans';
+  }
   for (const key of [...imageDrafts.keys()]) {
     if (!workspace.trips.some((trip) => trip.id === key)) imageDrafts.delete(key);
   }
@@ -4953,15 +5053,8 @@ async function init() {
   }
 
   if (!workspace) {
-    try {
-      const response = await fetch('./data/trips.json', { cache: 'no-store' });
-      if (!response.ok) throw new Error(`读取示例行程失败：HTTP ${response.status}`);
-      workspace = normalizeState(await response.json());
-      selectedTripId = workspace.activeTripId;
-    } catch (error) {
-      renderFatal(error);
-      return;
-    }
+    workspace = createInitialWorkspace();
+    selectedTripId = workspace.activeTripId;
   }
 
   if (storageOK && loadedSavedWorkspace) {
@@ -4981,10 +5074,12 @@ async function init() {
   }
 
   render('top');
-  setupCloudAutoSync();
-  if (syncConfig?.autoSync) scheduleCloudAutoSync(1000);
+  if (loadedSavedWorkspace) {
+    setupCloudAutoSync();
+    if (syncConfig?.autoSync) scheduleCloudAutoSync(1000);
+  }
   const startupWarnings = [];
-  if (restoreError) startupWarnings.push(`浏览器里的旧行程无法读取，已先载入内置示例：${String(restoreError?.message || restoreError)}`);
+  if (restoreError) startupWarnings.push(`浏览器里的旧行程无法读取，已新建一趟新对话：${String(restoreError?.message || restoreError)}`);
   if (aiRestoreError) startupWarnings.push('浏览器里的模型配置无法读取，请在「模型」中重新填写。');
   if (startupWarnings.length) showToast(startupWarnings.join(' '), 'error');
 }

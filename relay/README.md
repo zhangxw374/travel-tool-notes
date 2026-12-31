@@ -5,6 +5,9 @@ The `Macaron / MintCN（内置中转）` preset in `assets/models.js` points to 
 - It forwards `POST /v1/chat/completions`, `POST /v1/messages`, `GET /v1/models`, and `GET /health`.
 - It streams upstream responses chunk by chunk so SSE output (including tool calls) is not buffered by the relay.
 - It also exposes `GET /api/search?q=...`, which tries DuckDuckGo Lite first and falls back to Wikipedia search when the primary search is blocked or unparseable. It returns up to 6 title/link/snippet results and the source name. Search queries are sent to DuckDuckGo and/or Wikipedia; the relay does not send trip data.
+- `GET /api/weather?location=...&days=1..7` returns current weather and a short forecast from Open-Meteo (geocoding + forecast). It is not an official weather warning service.
+- `GET /api/map/route?from=...&to=...&mode=walk|drive` geocodes place names with Nominatim (falling back to Open-Meteo city geocoding) and asks OSRM for walking or driving distance/time. It does not provide transit, ferry schedules, live traffic, or safety-critical navigation.
+- The request body limit is 8 MB so image-bearing chat requests can pass through the MintCN preset. Images are forwarded to the configured model provider; the relay does not store them.
 - It adds CORS headers only for `https://zhangxw374.github.io` and local development origins.
 - It forwards the caller's `Authorization` / `x-api-key` header to `https://mintcn.macaron.xin`. It does not store, read, or log API keys.
 - It requires Node.js 22+ and listens on `PORT` (default `8080`).
@@ -18,4 +21,4 @@ PORT=8080 node relay/server.mjs
 
 The relay is intentionally a tiny, dependency-free forwarding layer; all UI and conversation state remain in the static page.
 
-The search endpoint is a best-effort convenience, not an official search API. It can be blocked or change format at any time; Wikipedia fallback is encyclopedia reference, not live information. Failures are reported to the page as search errors. It does not provide real-time ticket prices, availability, or booking.
+The search, weather, and route endpoints are best-effort conveniences built on public services, not official commercial APIs. They can be rate-limited or change format at any time; Wikipedia fallback is encyclopedia reference, weather is a short forecast, and routes are estimates. Failures are reported to the page. They do not provide real-time ticket prices, availability, or booking.

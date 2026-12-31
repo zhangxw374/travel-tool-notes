@@ -10,9 +10,22 @@ import {
   providerById,
   requiresApiKey,
   testModelConnection,
-} from './models.js?v=20261231-1125';
+  testModelTools,
+} from './models.js?v=20261231-1200';
+import {
+  SYNC_STORAGE_KEY,
+  createSyncGist,
+  decryptWorkspace,
+  encryptWorkspace,
+  fetchSyncGist,
+  listSyncGists,
+  normalizeSyncConfig,
+  syncEncryptionAvailable,
+  updateSyncGist,
+} from './sync.js?v=20261231-1200';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
+const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
 const DEFAULT_REPO = 'https://github.com/zhangxw374/travel-tool-notes';
 const configText = document.getElementById('web-config')?.textContent || '{}';
 const config = (() => {
@@ -36,6 +49,22 @@ const renameTripError = document.getElementById('rename-trip-error');
 const deleteTripDialog = document.getElementById('delete-trip-dialog');
 const deleteTripText = document.getElementById('delete-trip-text');
 const deleteTripConfirmButton = document.getElementById('confirm-delete-trip-btn');
+const syncDialog = document.getElementById('sync-dialog');
+const syncForm = document.getElementById('sync-form');
+const syncToken = document.getElementById('sync-token');
+const syncPassphrase = document.getElementById('sync-passphrase');
+const syncGistId = document.getElementById('sync-gist-id');
+const syncRemember = document.getElementById('sync-remember');
+const syncAuto = document.getElementById('sync-auto');
+const syncStatus = document.getElementById('sync-status');
+const syncConfirm = document.getElementById('sync-confirm');
+const syncConfirmText = document.getElementById('sync-confirm-text');
+const syncFindButton = document.getElementById('sync-find-btn');
+const syncUploadButton = document.getElementById('sync-upload-btn');
+const syncPullButton = document.getElementById('sync-pull-btn');
+const syncCancelPullButton = document.getElementById('sync-cancel-pull');
+const syncConfirmPullButton = document.getElementById('sync-confirm-pull');
+const syncToggleToken = document.getElementById('toggle-sync-token');
 const modelDialog = document.getElementById('model-dialog');
 const modelForm = document.getElementById('model-form');
 const modelProvider = document.getElementById('model-provider');
@@ -55,6 +84,7 @@ const modelApiVersion = document.getElementById('model-api-version');
 const modelHint = document.getElementById('model-hint');
 const modelStatus = document.getElementById('model-status');
 const modelTestButton = document.getElementById('test-model-btn');
+const modelToolsTestButton = document.getElementById('test-tools-btn');
 const modelClearButton = document.getElementById('model-clear-btn');
 
 const TABS = [
@@ -84,6 +114,18 @@ let toastTimer = null;
 let storageOK = probeStorage();
 let aiConfig = null;
 let modelDialogTask = null;
+let aiUndo = null;
+let syncConfig = null;
+let syncBusy = false;
+let syncAbort = null;
+let pendingCloudWorkspace = null;
+let syncAutoTimer = null;
+let autoUploadBusy = false;
+const imageDrafts = new Map();
+let speechRecognition = null;
+let speechListeningTripId = null;
+let speechBaseText = '';
+let speakingMessageId = null;
 let renameTripId = null;
 let deleteTripId = null;
 const pendingAi = new Map();
@@ -186,6 +228,19 @@ const STOP_ICON = `
   <rect x="6.5" y="6.5" width="11" height="11" rx="1.6" fill="currentColor"/>
 </svg>`;
 
+const IMAGE_ICON = `
+<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
+  <rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.35"/>
+  <circle cx="8.6" cy="9.2" r="1.5" stroke="currentColor" stroke-width="1.2"/>
+  <path d="m4.8 16.8 4.4-4.2 3 2.7 2.5-2.4 4.5 4.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+const MIC_ICON = `
+<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
+  <rect x="9" y="3.5" width="6" height="10" rx="3" stroke="currentColor" stroke-width="1.4"/>
+  <path d="M5.8 11.2a6.2 6.2 0 0 0 12.4 0M12 17.4V21M8.8 21h6.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+</svg>`;
+
 const IMPORT_ICON = `
 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
   <path d="M12 4v10M8.2 11.1 12 15l3.8-3.9M5 19h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -201,6 +256,12 @@ const MODEL_ICON = `
   <path d="M4 7h8M16 7h4M4 17h4M12 17h8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
   <circle cx="14" cy="7" r="2" stroke="currentColor" stroke-width="1.35"/>
   <circle cx="10" cy="17" r="2" stroke="currentColor" stroke-width="1.35"/>
+</svg>`;
+
+const CLOUD_ICON = `
+<svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+  <path d="M7.2 18.2h10.1a3.7 3.7 0 0 0 .6-7.35A5.3 5.3 0 0 0 7.6 9.7a4.3 4.3 0 0 0-.4 8.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+  <path d="M12 15.7V9.6M9.5 12l2.5-2.5 2.5 2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 
 const EDIT_ICON = `
@@ -278,6 +339,7 @@ function persistState() {
   if (!storageOK) return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
+    scheduleCloudAutoUpload();
     return true;
   } catch {
     storageOK = false;
@@ -316,6 +378,235 @@ function addChatMessage(trip, role, text, meta = null) {
   trip.chat.push(message);
   trip.updatedAt = now;
   return message;
+}
+
+function persistAiUndo() {
+  if (!storageOK) return false;
+  try {
+    if (aiUndo) window.localStorage.setItem(AI_UNDO_KEY, JSON.stringify(aiUndo));
+    else window.localStorage.removeItem(AI_UNDO_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setAiUndo(snapshot, tripId) {
+  if (!snapshot || !tripId) return;
+  aiUndo = {
+    id: `undo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    snapshot,
+    tripId,
+    createdAt: new Date().toISOString(),
+  };
+  persistAiUndo();
+}
+
+function clearAiUndo() {
+  if (!aiUndo) return;
+  aiUndo = null;
+  persistAiUndo();
+}
+
+function aiUndoAvailableFor(tripId) {
+  return Boolean(aiUndo && aiUndo.tripId === tripId && aiUndo.snapshot);
+}
+
+function restoreAiUndo() {
+  if (!aiUndo) return;
+  let restored;
+  try {
+    restored = normalizeState(JSON.parse(aiUndo.snapshot));
+  } catch (error) {
+    clearAiUndo();
+    showToast(`无法撤销：备份数据无法读取（${String(error?.message || error)}）。`, 'error');
+    return;
+  }
+  workspace = restored;
+  imageDrafts.clear();
+  selectedTripId = workspace.activeTripId;
+  activeTab = 'plans';
+  sidebarQuery = '';
+  if (isNarrow()) sidebarOpen = false;
+  const trip = currentTrip();
+  if (trip) addChatMessage(trip, 'assistant', '已撤销最近一次 AI 对行程的修改，数据已恢复到操作前。');
+  clearAiUndo();
+  persistState();
+  render('latest');
+  app.querySelector('#composer-input')?.focus();
+  showToast('已撤销最近一次 AI 修改。');
+}
+
+function speechRecognitionCtor() {
+  if (typeof window === 'undefined') return null;
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+}
+
+function stopVoiceInput() {
+  if (speechRecognition) {
+    try { speechRecognition.abort(); } catch { /* already stopped */ }
+  }
+  speechRecognition = null;
+  speechListeningTripId = null;
+}
+
+function toggleVoiceInput() {
+  const trip = currentTrip();
+  if (!trip || pendingAi.has(trip.id)) return;
+  const Ctor = speechRecognitionCtor();
+  if (!Ctor) {
+    showToast('当前浏览器不支持语音识别；请使用新版 Chrome 或 Edge。', 'error');
+    return;
+  }
+  if (speechListeningTripId) {
+    stopVoiceInput();
+    render('preserve');
+    return;
+  }
+  let recognition;
+  try {
+    recognition = new Ctor();
+  } catch {
+    showToast('当前浏览器无法启动语音识别。', 'error');
+    return;
+  }
+  speechRecognition = recognition;
+  speechListeningTripId = trip.id;
+  speechBaseText = drafts[trip.id] || '';
+  let finalized = '';
+  recognition.lang = 'zh-CN';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  recognition.onresult = (event) => {
+    if (speechListeningTripId !== trip.id) return;
+    let interim = '';
+    let freshFinal = '';
+    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      const result = event.results[index];
+      if (!result) continue;
+      if (result.isFinal) freshFinal += result[0]?.transcript || '';
+      else interim += result[0]?.transcript || '';
+    }
+    if (freshFinal) finalized = `${finalized}${freshFinal}`.trim();
+    const text = [speechBaseText.trim(), finalized, interim.trim()].filter(Boolean).join(' ');
+    drafts[trip.id] = text;
+    const input = app.querySelector('#composer-input');
+    if (input) {
+      input.value = text;
+      const send = app.querySelector('.chat-send');
+      if (send) send.disabled = !text.trim();
+      resizeComposer();
+    }
+  };
+  recognition.onerror = (event) => {
+    if (event.error === 'aborted') return;
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      showToast('麦克风权限被拒绝，无法使用语音输入。', 'error');
+    } else if (event.error === 'no-speech') {
+      showToast('没有识别到语音，请再试一次。', 'error');
+    } else {
+      showToast(`语音识别失败：${event.error || '未知错误'}`, 'error');
+    }
+  };
+  recognition.onend = () => {
+    if (speechRecognition === recognition) {
+      speechRecognition = null;
+      speechListeningTripId = null;
+    }
+    if (selectedTripId === trip.id) render('preserve');
+  };
+  try {
+    recognition.start();
+    showToast('正在听写，请说话…');
+    render('preserve');
+  } catch {
+    stopVoiceInput();
+    showToast('语音识别启动失败。', 'error');
+  }
+}
+
+function speakMessage(messageId) {
+  const trip = currentTrip();
+  const message = trip?.chat?.find((item) => item.id === messageId);
+  if (!message) return;
+  if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+    showToast('当前浏览器不支持语音朗读。', 'error');
+    return;
+  }
+  window.speechSynthesis.cancel();
+  if (speakingMessageId === messageId) {
+    speakingMessageId = null;
+    return;
+  }
+  const utterance = new SpeechSynthesisUtterance(message.text || '');
+  utterance.lang = 'zh-CN';
+  utterance.rate = 1;
+  speakingMessageId = messageId;
+  utterance.onend = () => {
+    if (speakingMessageId === messageId) speakingMessageId = null;
+  };
+  utterance.onerror = () => {
+    if (speakingMessageId === messageId) speakingMessageId = null;
+  };
+  window.speechSynthesis.speak(utterance);
+}
+
+function loadImageAttachment(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\/(png|jpeg|webp)$/i.test(file.type)) {
+      reject(new Error('请选择 PNG、JPEG 或 WebP 图片。'));
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      reject(new Error('图片过大，请选择 12 MB 以内的图片。'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('读取图片失败。'));
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = () => reject(new Error('无法解码这张图片。'));
+      image.onload = () => {
+        try {
+          const sourceWidth = image.naturalWidth || image.width || 1;
+          const sourceHeight = image.naturalHeight || image.height || 1;
+          const scale = Math.min(1, 1400 / Math.max(sourceWidth, sourceHeight));
+          const width = Math.max(1, Math.round(sourceWidth * scale));
+          const height = Math.max(1, Math.round(sourceHeight * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('无法处理图片。');
+          context.fillStyle = '#ffffff';
+          context.fillRect(0, 0, width, height);
+          context.drawImage(image, 0, 0, width, height);
+          resolve({
+            dataUrl: canvas.toDataURL('image/jpeg', 0.86),
+            name: String(file.name || '图片').slice(0, 80),
+          });
+        } catch (error) {
+          reject(error);
+        }
+      };
+      image.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function handleImageFile(file) {
+  const trip = currentTrip();
+  if (!trip || pendingAi.has(trip.id)) return;
+  try {
+    const image = await loadImageAttachment(file);
+    imageDrafts.set(trip.id, image);
+    render('preserve');
+    app.querySelector('#composer-input')?.focus();
+    showToast('图片已添加，仅随下一次模型请求发送，不会保存在对话历史中。');
+  } catch (error) {
+    showToast(`图片添加失败：${String(error?.message || error)}`, 'error');
+  }
 }
 
 function timestampOf(trip) {
@@ -606,16 +897,22 @@ function renderStoredChat(trip, artifactHtml, lastAssistantIndex) {
   const messages = Array.isArray(trip.chat) ? trip.chat : [];
   const rendered = messages.map((message, index) => {
     if (message.role === 'user') {
+      const imageNote = message.meta?.imageCount
+        ? `<p class="chat-user-image-note">附 ${Number(message.meta.imageCount)} 张图片（仅随该次请求发送，未保存在对话中）</p>`
+        : '';
       return `
 <div class="chat-row chat-row-user">
-  <div class="chat-user-bubble"><p class="chat-text">${esc(message.text || '')}</p></div>
+  <div class="chat-user-bubble"><p class="chat-text">${esc(message.text || '')}</p>${imageNote}</div>
 </div>`;
     }
     const statusLabel = message.meta?.status === 'error'
       ? 'AI 调用失败'
       : message.meta?.status === 'stopped' ? '已停止生成' : 'AI 生成';
+    const readAloud = message.meta?.kind === 'ai' && message.text?.trim() && message.id
+      ? ` <button type="button" class="chat-read-aloud" data-action="speak-message" data-message-id="${esc(message.id)}">朗读</button>`
+      : '';
     const aiMeta = message.meta?.kind === 'ai'
-      ? `<p class="chat-message-meta">${statusLabel} · ${esc(message.meta.providerLabel || '模型')}${message.meta.model ? ` · ${esc(message.meta.model)}` : ''}</p>`
+      ? `<p class="chat-message-meta">${statusLabel} · ${esc(message.meta.providerLabel || '模型')}${message.meta.model ? ` · ${esc(message.meta.model)}` : ''}${readAloud}</p>`
       : '';
     const actionLabels = message.meta?.kind === 'ai' && Array.isArray(message.meta.actions)
       ? [...new Set(message.meta.actions.map((action) => action?.label).filter(Boolean))]
@@ -806,7 +1103,7 @@ function buildTripContext(trip) {
 function buildAiSystem(trip, { toolsEnabled = true } = {}) {
   const ability = toolsEnabled
     ? [
-      '你可以通过工具直接操作当前行程：查看状态与路线模型、新建或更新旅行、校验并导入路线模型、运行本地求解器、记录证据和缺口、切换结果视图，也可以使用 web_search 查询公开网页信息。仅在用户明确要求，或为了完成当前请求确实必要时调用工具；不要擅自反复求解或覆盖路线模型。',
+      '你可以通过工具直接操作当前行程：查看状态与路线模型、新建或更新旅行、校验并导入路线模型、运行本地求解器、记录证据和缺口、切换结果视图；也可以使用 web_search 查询公开网页、get_weather 查询当前及未来最多 7 天天气、map_route 查询步行或驾车距离和预计时间。仅在用户明确要求，或为了完成当前请求确实必要时调用工具；不要擅自反复求解或覆盖路线模型。',
       '调用工具后，以工具返回的结果为准，不要声称未成功的操作已经完成。新建旅行后你会切换到新行程，后续工具作用于新行程。需要生成或修改 routeModel 时，先调用 get_route_model_guide 查看字段规范和当前模型。',
       '工具会真实修改用户浏览器里的本机数据。routeModel 里未经核实的坐标、开放时间、交通时间不要写成已核实，可用 add_gap 标出。需要核实外部信息时先搜索，搜索摘要不等于官方核实。',
     ]
@@ -814,7 +1111,7 @@ function buildAiSystem(trip, { toolsEnabled = true } = {}) {
       '本页当前关闭了 AI 工具调用。你不能直接修改行程、导入路线模型、运行本地求解器或联网搜索；需要这些操作时，请让用户点击按钮或输入本地指令（重新求解、查看行程、新建旅行、导入、导出、帮助）。',
     ];
   const network = toolsEnabled
-    ? '你可以通过 web_search 获取公开网页摘要；如果结果显示来源是 Wikipedia，那只是百科参考。你没有实时票价、余位、天气或订票能力；不要声称已经查到这些信息，也不要虚构来源。搜索结果是第三方摘要，可能过时或不准确，引用时给出链接，并说明以官方渠道为准。'
+    ? '你可以通过 web_search 获取公开网页摘要；如果结果显示来源是 Wikipedia，那只是百科参考。get_weather 提供 Open-Meteo 当前观测和最多 7 天预报；map_route 提供 OpenStreetMap/OSRM 的步行或驾车距离与预计时间，不含实时路况、公交或轮渡班次。你没有实时票价、余位、天气预警或订票支付能力；不要声称已经查到这些信息，也不要虚构来源。搜索结果是第三方摘要，可能过时或不准确，引用时给出链接，并说明以官方渠道为准。'
     : '除了当前对话中提供的信息，你没有联网搜索或实时查询能力；不要声称已经查到实时票价、开放时间、余位或天气，也不要虚构来源。信息不足或不确定时直接说明，并给出核实途径。';
   return [
     '你是网页「行旅 · 工具手记」中的旅行规划助手，由用户在自己的浏览器里填入 API Key 后调用。',
@@ -857,6 +1154,8 @@ const AI_TOOL_INFO = {
   get_trip_state: { label: '读取行程', mutating: false },
   get_route_model_guide: { label: '读取路线模型规范', mutating: false },
   web_search: { label: '联网搜索', mutating: false },
+  get_weather: { label: '查询天气', mutating: false },
+  map_route: { label: '查询路线', mutating: false },
   create_trip: { label: '新建旅行', mutating: true },
   update_trip: { label: '更新行程', mutating: true },
   apply_route_model: { label: '导入路线模型', mutating: true },
@@ -877,6 +1176,31 @@ const AI_TOOLS = [
         query: { type: 'string', description: '搜索关键词；尽量具体，例如「澳门 氹仔 香港 船班 时刻表 官方」' },
       },
       required: ['query'],
+    },
+  },
+  {
+    name: 'get_weather',
+    description: '查询一个城市或地区的当前天气和未来最多 7 天预报（Open-Meteo）。用于行程规划和携带物品建议；不是实时气象预警，不能保证长日期预报，出行前以当地气象部门为准。',
+    parameters: {
+      type: 'object',
+      properties: {
+        location: { type: 'string', description: '城市或地区名，例如「成都」「澳门」' },
+        days: { type: 'integer', minimum: 1, maximum: 7, description: '预报天数，1 到 7，默认 3' },
+      },
+      required: ['location'],
+    },
+  },
+  {
+    name: 'map_route',
+    description: '查询两个地点之间的步行或驾车距离与预计时间（OpenStreetMap / Nominatim / OSRM）。from 和 to 可以是地点名或 "纬度,经度" 字符串。不提供公交、轮渡班次或实时路况，不能用于安全关键导航。',
+    parameters: {
+      type: 'object',
+      properties: {
+        from: { type: 'string', description: '出发地名称或 "纬度,经度"' },
+        to: { type: 'string', description: '目的地名称或 "纬度,经度"' },
+        mode: { type: 'string', enum: ['walk', 'drive'], description: 'walk 步行，drive 驾车；默认 walk' },
+      },
+      required: ['from', 'to'],
     },
   },
   {
@@ -1129,6 +1453,32 @@ function validDateText(value) {
   return !Number.isNaN(parsed.getTime());
 }
 
+async function fetchRelayJson(entry, path, timeoutMs, label) {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  const abortRequest = () => controller.abort();
+  entry.controller.signal.addEventListener('abort', abortRequest, { once: true });
+  let response;
+  try {
+    response = await fetch(`${SEARCH_RELAY_BASE}${path}`, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+  } catch {
+    if (entry.controller.signal.aborted) throw new Error(`${label}已停止。`);
+    throw new Error(`${label}失败：中转不可达或请求超时。`);
+  } finally {
+    window.clearTimeout(timeoutId);
+    entry.controller.signal.removeEventListener('abort', abortRequest);
+  }
+  let data = null;
+  try { data = await response.json(); } catch { data = null; }
+  if (!response.ok || !data || data.ok === false) {
+    throw new Error(`${label}失败：${data?.error?.message || `HTTP ${response.status}`}`);
+  }
+  return data;
+}
+
 async function executeAiTool(name, args, entry) {
   const info = AI_TOOL_INFO[name] || { label: name, mutating: false };
   const trip = aiTripForEntry(entry);
@@ -1145,29 +1495,7 @@ async function executeAiTool(name, args, entry) {
       const query = String(args.query || '').trim().slice(0, 200);
       if (!query) result = fail('请提供搜索关键词 query。');
       else {
-        const searchController = new AbortController();
-        const timeoutId = window.setTimeout(() => searchController.abort(), 30000);
-        const abortSearch = () => searchController.abort();
-        entry.controller.signal.addEventListener('abort', abortSearch, { once: true });
-        let response;
-        try {
-          response = await fetch(`${SEARCH_RELAY_BASE}/api/search?q=${encodeURIComponent(query)}`, {
-            headers: { Accept: 'application/json' },
-            signal: searchController.signal,
-          });
-        } catch {
-          if (entry.controller.signal.aborted) throw new Error('联网搜索已停止。');
-          throw new Error('联网搜索失败：中转不可达或请求超时。');
-        } finally {
-          window.clearTimeout(timeoutId);
-          entry.controller.signal.removeEventListener('abort', abortSearch);
-        }
-        if (!response.ok) {
-          let data = null;
-          try { data = await response.json(); } catch { data = null; }
-          throw new Error(`联网搜索失败：${data?.error?.message || `HTTP ${response.status}`}`);
-        }
-        const data = await response.json().catch(() => null);
+        const data = await fetchRelayJson(entry, `/api/search?q=${encodeURIComponent(query)}`, 30000, '联网搜索');
         if (!data?.ok || !Array.isArray(data.results) || data.results.length === 0) {
           throw new Error('联网搜索没有返回结果。');
         }
@@ -1182,6 +1510,51 @@ async function executeAiTool(name, args, entry) {
           note: wikipedia
             ? '搜索服务当前降级为 Wikipedia 百科检索，只能作为背景参考，不是实时信息；请引用链接，并以官方渠道为准。'
             : '搜索结果是第三方网页摘要，可能过时或不准确；请引用链接，并以官方渠道为准。',
+        };
+      }
+    } else if (name === 'get_weather') {
+      const location = String(args.location || '').trim().slice(0, 120);
+      let days = Number.parseInt(args.days, 10);
+      if (!Number.isFinite(days) || days < 1) days = 3;
+      if (days > 7) days = 7;
+      if (!location) result = fail('请提供要查询天气的地点 location。');
+      else {
+        const params = new URLSearchParams({ location, days: String(days) });
+        const data = await fetchRelayJson(entry, `/api/weather?${params.toString()}`, 45000, '天气查询');
+        result = {
+          ok: true,
+          mutated: false,
+          source: data.source,
+          location: data.location,
+          candidates: data.candidates,
+          current: data.current,
+          daily: data.daily,
+          note: data.note,
+          fetchedAt: data.fetchedAt,
+        };
+      }
+    } else if (name === 'map_route') {
+      const from = String(args.from || '').trim().slice(0, 200);
+      const to = String(args.to || '').trim().slice(0, 200);
+      const mode = args.mode === 'drive' ? 'drive' : 'walk';
+      if (!from || !to) result = fail('请提供 from 和 to（地点名或 "纬度,经度"）。');
+      else {
+        const params = new URLSearchParams({ from, to, mode });
+        const data = await fetchRelayJson(entry, `/api/map/route?${params.toString()}`, 45000, '路线查询');
+        result = {
+          ok: true,
+          mutated: false,
+          mode: data.mode,
+          modeLabel: data.modeLabel,
+          from: data.from,
+          to: data.to,
+          distanceMeters: data.distanceMeters,
+          durationSeconds: data.durationSeconds,
+          durationMinutes: data.durationMinutes,
+          source: data.source,
+          attribution: data.attribution,
+          note: data.note,
+          fetchedAt: data.fetchedAt,
         };
       }
     } else if (name === 'create_trip') {
@@ -1549,8 +1922,9 @@ function stopAiRequest(tripId) {
   try { entry.controller.abort(); } catch { /* already settled */ }
 }
 
-function startAiRequest(trip, config, triggerMessageId = null) {
+function startAiRequest(trip, config, triggerMessageId = null, images = []) {
   const originTripId = trip.id;
+  clearAiUndo();
   const snapshot = { ...config };
   const provider = providerById(snapshot.provider);
   const label = provider?.shortLabel || provider?.label || '模型';
@@ -1571,6 +1945,7 @@ function startAiRequest(trip, config, triggerMessageId = null) {
     createdTripId: null,
   };
   pendingAi.set(originTripId, entry);
+  const undoSnapshot = JSON.stringify(workspace);
   const timeoutId = window.setTimeout(() => {
     entry.timedOut = true;
     controller.abort();
@@ -1578,6 +1953,14 @@ function startAiRequest(trip, config, triggerMessageId = null) {
   const toolsEnabled = snapshot.toolsEnabled !== false;
   const system = buildAiSystem(trip, { toolsEnabled });
   const history = buildAiHistory(trip);
+  if (images.length) {
+    for (let index = history.length - 1; index >= 0; index -= 1) {
+      if (history[index].role === 'user') {
+        history[index] = { ...history[index], images };
+        break;
+      }
+    }
+  }
   render('latest');
 
   void (async () => {
@@ -1601,7 +1984,10 @@ function startAiRequest(trip, config, triggerMessageId = null) {
       } else {
         errorText = `模型请求失败：${String(error?.message || error)}`;
         if (toolsEnabled && /HTTP 400/.test(errorText)) {
-          errorText += ' 如果该模型不支持工具调用，可在「模型设置」里关闭「允许 AI 操作行程」后重试。';
+          errorText += ' 如果该模型不支持工具调用，可在「模型设置」里关闭「允许 AI 使用工具」后重试。';
+        }
+        if (images.length && /HTTP 400/.test(errorText)) {
+          errorText += ' 如果该模型不支持图片输入，请换用支持视觉的模型，或移除图片后重试。';
         }
       }
     } finally {
@@ -1642,6 +2028,7 @@ function startAiRequest(trip, config, triggerMessageId = null) {
     };
     if (entry.actions.length) meta.actions = entry.actions;
     addChatMessage(current, 'assistant', finalText, meta);
+    if (entry.actions.length) setAiUndo(undoSnapshot, current.id);
     const saved = persistState();
     if (selectedTripId === current.id) {
       render('latest');
@@ -1688,6 +2075,10 @@ function render(scrollMode = 'preserve') {
   const aiDisplay = aiDisplayInfo();
   const pendingEntry = pendingAi.get(trip.id);
   const pending = Boolean(pendingEntry);
+  const undoAvailable = !pending && aiUndoAvailableFor(trip.id);
+  const pendingImage = imageDrafts.get(trip.id) || null;
+  const speechSupported = Boolean(speechRecognitionCtor());
+  const voiceListening = speechListeningTripId === trip.id;
   const modeText = pending ? (pendingEntry.phase || '正在生成回复…') : aiDisplay.modeLabel;
   const textareaPlaceholder = pending
     ? 'AI 正在生成，点击右侧停止按钮可中断…'
@@ -1738,6 +2129,7 @@ function render(scrollMode = 'preserve') {
       <button type="button" class="chat-side-action" data-action="import">${IMPORT_ICON}<span>导入</span></button>
       <button type="button" class="chat-side-action" data-action="export">${EXPORT_ICON}<span>导出</span></button>
       <button type="button" class="chat-side-action${aiDisplay.sidebarClass}" data-action="model-settings" title="${esc(aiDisplay.modeTitle)}">${MODEL_ICON}<span>模型</span></button>
+      <button type="button" class="chat-side-action" data-action="sync-settings" title="云端同步：加密保存到 GitHub Gist">${CLOUD_ICON}<span>同步</span></button>
       <span class="chat-storage"><i class="chat-storage-dot"></i>${esc(storageLabel)}</span>
     </div>
   </aside>
@@ -1766,7 +2158,14 @@ function render(scrollMode = 'preserve') {
     <div class="chat-composer-area">
       <form id="composer-form" class="chat-composer${pending ? ' is-pending' : ''}">
         <label class="chat-sr-only" for="composer-input">输入消息或本地指令</label>
+        ${pendingImage ? `
+        <div class="chat-attachment-preview">
+          <img src="${esc(pendingImage.dataUrl)}" alt="待发送图片预览">
+          <div class="chat-attachment-info"><b>${esc(pendingImage.name || '图片')}</b><span>仅随下一次模型请求发送，不会写入对话历史</span></div>
+          <button type="button" class="chat-attachment-remove" data-action="remove-image" aria-label="移除图片">×</button>
+        </div>` : ''}
         <textarea id="composer-input" rows="1" placeholder="${esc(textareaPlaceholder)}" autocomplete="off" spellcheck="false"${pending ? ' disabled' : ''}>${esc(draft)}</textarea>
+        <input id="image-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
         <div class="chat-composer-bar">
           <button type="button" class="chat-mode" data-action="model-settings" aria-haspopup="dialog" title="${esc(aiDisplay.modeTitle)}"><i class="chat-mode-dot${aiDisplay.dotClass}"></i><span class="chat-mode-text">${esc(modeText)}</span></button>
           <div class="chat-quick">
@@ -1775,11 +2174,20 @@ function render(scrollMode = 'preserve') {
             <button type="button" class="chat-quick-button" data-action="model-settings"${pending ? ' disabled' : ''}>模型设置</button>
             <button type="button" class="chat-quick-button" data-action="quick-command" data-command="帮助"${pending ? ' disabled' : ''}>帮助</button>
           </div>
+          <div class="chat-input-tools">
+            <button type="button" class="chat-tool-button" data-action="attach-image" title="添加图片（仅随下一次模型请求发送，需要支持视觉的模型）" aria-label="添加图片"${pending ? ' disabled' : ''}>${IMAGE_ICON}</button>
+            ${speechSupported ? `<button type="button" class="chat-tool-button${voiceListening ? ' is-listening' : ''}" data-action="toggle-voice" title="语音输入（浏览器语音识别）" aria-label="语音输入" aria-pressed="${voiceListening}"${pending ? ' disabled' : ''}>${MIC_ICON}</button>` : ''}
+          </div>
           ${pending
     ? `<button type="button" class="chat-send chat-stop" data-action="stop-ai" aria-label="停止生成" title="停止生成">${STOP_ICON}</button>`
-    : `<button type="submit" class="chat-send" aria-label="发送" title="发送"${draft.trim() ? '' : ' disabled'}>${SEND_ICON}</button>`}
+    : `<button type="submit" class="chat-send" aria-label="发送" title="发送"${draft.trim() || pendingImage ? '' : ' disabled'}>${SEND_ICON}</button>`}
         </div>
       </form>
+      ${undoAvailable ? `
+      <div class="chat-undo-bar" role="status">
+        <span>AI 刚刚修改了这趟行程。</span>
+        <button type="button" class="chat-undo-button" data-action="undo-ai">撤销这次修改</button>
+      </div>` : ''}
       <p class="chat-disclaimer">${renderDisclaimer(aiDisplay)}</p>
     </div>
   </main>
@@ -1848,6 +2256,7 @@ function renderFatal(error) {
 
 function selectTrip(id) {
   if (!workspace.trips.some((trip) => trip.id === id)) return;
+  if (speechListeningTripId) stopVoiceInput();
   if (id === selectedTripId) {
     if (isNarrow()) {
       sidebarOpen = false;
@@ -1892,7 +2301,10 @@ function helpText() {
     '• 新建旅行 — 打开新行程表单',
     '• 导入 / 导出 — 本机 JSON 数据',
     '• 模型设置 — 打开模型配置（服务商、模型、API Key）',
-    '• AI 工具 — 开启工具调用后，模型可新建/修改行程、导入路线模型、运行本地求解器并按需联网搜索；搜索会经内置中转访问 DuckDuckGo',
+    '• 云端同步 — 用 GitHub Token 和同步口令，把行程加密保存到私有 Gist 或多设备恢复',
+    '• AI 工具 — 开启工具调用后，模型可新建/修改行程、导入路线模型、运行本地求解器，并按需搜索、查天气和路线',
+    '• AI 撤销 — AI 修改行程后，输入区上方可一键撤销最近一次修改',
+    '• 图片 / 语音 — 输入区可附加一张图片（需支持视觉的模型）或使用浏览器语音输入；AI 回复可点「朗读」',
     '• 帮助 — 显示这条说明',
     aiLine,
     '',
@@ -1907,7 +2319,7 @@ function aiNotConfiguredText() {
   let lead = '当前没有连接 AI 模型。';
   if (ai.reason === 'key') lead = '模型接口已经保存，但当前缺少 API Key。';
   else if (ai.reason === 'incomplete') lead = '模型配置还不完整。';
-  return `${lead}点击左下角「模型」或输入「模型设置」配置自己的 API Key 后，普通问题会交给模型回答。\n\n本地指令仍然可用：重新求解、查看方案、查看行程、查看证据、查看缺口、新建旅行、导入、导出、帮助。`;
+  return `${lead}点击左下角「模型」或输入「模型设置」配置自己的 API Key 后，普通问题会交给模型回答。\n\n本地指令仍然可用：重新求解、查看方案、查看行程、查看证据、查看缺口、新建旅行、导入、导出、云端同步、帮助。`;
 }
 
 function solveTrip(trip) {
@@ -1976,6 +2388,13 @@ function handleInstruction(trip, text) {
       reply: '已打开模型设置。填入服务商、模型和 API Key 并保存后，普通问题会发给模型；本地指令仍然有效。',
       scroll: 'latest',
       open: 'model',
+    };
+  }
+  if (/^(云端同步|云同步|同步|sync)$/.test(cleaned)) {
+    return {
+      reply: '已打开云端同步。可以把行程加密保存到你的 GitHub Gist，并在其他设备恢复；首次使用需要创建一个带 gist 权限的 Token 和同步口令。',
+      scroll: 'latest',
+      open: 'sync',
     };
   }
 
@@ -2047,6 +2466,7 @@ function handleRenameTripSubmit(event) {
     return;
   }
   trip.title = title;
+  clearAiUndo();
   renameTripDialog.close();
   persistState();
   render('preserve');
@@ -2076,6 +2496,7 @@ function confirmDeleteTrip() {
     deleteTripDialog.close();
     return;
   }
+  clearAiUndo();
   const entry = pendingAi.get(trip.id);
   if (entry) {
     entry.cancelled = true;
@@ -2085,6 +2506,7 @@ function confirmDeleteTrip() {
   }
   workspace.trips = workspace.trips.filter((item) => item.id !== trip.id);
   delete drafts[trip.id];
+  imageDrafts.delete(trip.id);
   if (workspace.activeTripId === trip.id) {
     const next = [...workspace.trips].sort((left, right) => timestampOf(right) - timestampOf(left))[0];
     if (next) workspace.activeTripId = next.id;
@@ -2108,9 +2530,14 @@ function sendChatMessage(overrideText) {
   const trip = currentTrip();
   if (!trip) return;
   if (pendingAi.has(trip.id)) return;
-  const text = String(overrideText === undefined ? (drafts[trip.id] || '') : overrideText).trim();
-  if (!text) return;
+  const inputText = String(overrideText === undefined ? (drafts[trip.id] || '') : overrideText).trim();
+  const pendingImage = imageDrafts.get(trip.id) || null;
+  if (!inputText && !pendingImage) return;
+  const text = inputText || '请查看这张图片。';
+  const imageSnapshot = pendingImage ? [{ dataUrl: pendingImage.dataUrl, name: pendingImage.name }] : [];
 
+  stopVoiceInput();
+  clearAiUndo();
   const userMessage = addChatMessage(trip, 'user', text);
   drafts[trip.id] = '';
   const outcome = handleInstruction(trip, text);
@@ -2121,6 +2548,7 @@ function sendChatMessage(overrideText) {
     if (outcome.open === 'new') openNewTripDialog();
     else if (outcome.open === 'import') openImportDialog();
     else if (outcome.open === 'model') openModelDialog();
+    else if (outcome.open === 'sync') openSyncDialog();
     else app.querySelector('#composer-input')?.focus();
     if (!saved) showToast('已更新，但当前浏览器无法本地保存；刷新后会丢失改动。', 'error');
     return;
@@ -2128,8 +2556,12 @@ function sendChatMessage(overrideText) {
 
   const aiConfigSnapshot = aiConfig ? { ...aiConfig } : null;
   if (aiConfigSnapshot && aiAvailability(aiConfigSnapshot).ready) {
+    if (imageSnapshot.length) {
+      if (userMessage) userMessage.meta = { imageCount: imageSnapshot.length };
+      imageDrafts.delete(trip.id);
+    }
     const saved = persistState();
-    startAiRequest(trip, aiConfigSnapshot, userMessage?.id || null);
+    startAiRequest(trip, aiConfigSnapshot, userMessage?.id || null, imageSnapshot);
     if (!saved) showToast('消息已显示，但当前浏览器无法本地保存；刷新后会丢失改动。', 'error');
     return;
   }
@@ -2218,6 +2650,7 @@ async function handleNewTripSubmit(event) {
   newTripError.textContent = '';
   try {
     const trip = createBlankTrip(new FormData(newTripForm));
+    clearAiUndo();
     newTripForm.reset();
     newTripDialog.close();
     const saved = persistState();
@@ -2232,6 +2665,7 @@ async function handleNewTripSubmit(event) {
 
 function mergeImportedState(incoming) {
   abortAllAiRequests();
+  clearAiUndo();
   let added = 0;
   let updated = 0;
   for (const trip of incoming.trips) {
@@ -2265,6 +2699,7 @@ function applyRouteModelToCurrent(rawModel) {
   if (!trip) throw new Error('当前没有可以应用模型的行程。');
   validateRouteModel(rawModel);
   abortAllAiRequests();
+  clearAiUndo();
   trip.routeModel = rawModel;
   trip.solver = null;
   trip.replanRequested = true;
@@ -2442,9 +2877,11 @@ function setModelActionBusy(busy, kind = '') {
   modelToolsEnabled.disabled = busy;
   modelFetchButton.disabled = busy || azure;
   modelTestButton.disabled = busy;
+  modelToolsTestButton.disabled = busy;
   modelClearButton.disabled = busy;
   modelFetchButton.textContent = busy && kind === 'list' ? '获取中…' : '获取模型列表';
   modelTestButton.textContent = busy && kind === 'test' ? '测试中…' : '测试连接';
+  modelToolsTestButton.textContent = busy && kind === 'tools' ? '测试中…' : '测试工具调用';
   modelFetchButton.title = azure ? 'Azure 部署请手动填写部署名' : '用当前 API Key 和 Base URL 读取可用模型列表';
 }
 
@@ -2532,6 +2969,293 @@ function persistAiConfig(config) {
     return true;
   } catch {
     return false;
+  }
+}
+
+const SYNC_TIMEOUT_MS = 60000;
+
+function setSyncStatus(text = '', tone = 'info') {
+  syncStatus.textContent = text;
+  syncStatus.dataset.tone = tone;
+}
+
+function fillSyncForm(config) {
+  const value = normalizeSyncConfig(config);
+  syncToken.value = value.token;
+  syncPassphrase.value = value.passphrase;
+  syncGistId.value = value.gistId;
+  syncRemember.checked = storageOK && value.remember;
+  syncAuto.checked = value.autoUpload;
+  syncRemember.disabled = !storageOK;
+  syncAuto.disabled = false;
+  syncToken.type = 'password';
+  syncToggleToken.textContent = '显示';
+  syncToggleToken.setAttribute('aria-pressed', 'false');
+}
+
+function readSyncForm() {
+  return normalizeSyncConfig({
+    token: syncToken.value,
+    passphrase: syncPassphrase.value,
+    gistId: syncGistId.value,
+    remember: storageOK && syncRemember.checked,
+    autoUpload: syncAuto.checked,
+  });
+}
+
+function persistSyncConfig(config) {
+  if (!storageOK) return false;
+  try {
+    if (config.remember) window.localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(config));
+    else window.localStorage.removeItem(SYNC_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setSyncBusy(busy, kind = '') {
+  syncBusy = busy;
+  for (const field of [syncToken, syncPassphrase, syncGistId]) field.disabled = busy;
+  syncRemember.disabled = busy || !storageOK;
+  syncAuto.disabled = busy;
+  syncFindButton.disabled = busy;
+  syncUploadButton.disabled = busy;
+  syncPullButton.disabled = busy;
+  syncConfirmPullButton.disabled = busy;
+  syncCancelPullButton.disabled = busy;
+  syncToggleToken.disabled = busy;
+  syncFindButton.textContent = busy && kind === 'find' ? '查找中…' : '查找云备份';
+  syncUploadButton.textContent = busy && kind === 'upload' ? '上传中…' : '上传到云端';
+  syncPullButton.textContent = busy && kind === 'pull' ? '读取中…' : '从云端恢复';
+}
+
+function startSyncTask(kind) {
+  syncAbort?.abort();
+  const controller = new AbortController();
+  syncAbort = controller;
+  const timer = window.setTimeout(() => controller.abort(), SYNC_TIMEOUT_MS);
+  setSyncBusy(true, kind);
+  return {
+    controller,
+    signal: controller.signal,
+    done() {
+      window.clearTimeout(timer);
+      if (syncAbort === controller) syncAbort = null;
+      setSyncBusy(false);
+    },
+  };
+}
+
+function cancelSyncTask() {
+  syncAbort?.abort();
+  syncAbort = null;
+  setSyncBusy(false);
+  syncConfirm.hidden = true;
+  pendingCloudWorkspace = null;
+}
+
+function validateSyncFields(config, { needPassphrase = true } = {}) {
+  if (!config.token) return '请填写 GitHub Token。';
+  if (needPassphrase && config.passphrase.length < 8) return '同步口令至少需要 8 个字符。';
+  if (!syncEncryptionAvailable()) {
+    return '当前浏览器不支持 Web Crypto 加密；请使用 HTTPS 页面或 localhost 打开。';
+  }
+  return '';
+}
+
+function openSyncDialog() {
+  cancelSyncTask();
+  fillSyncForm(syncConfig || {});
+  if (!syncEncryptionAvailable()) {
+    setSyncStatus('当前浏览器不支持 Web Crypto 加密，无法使用云端同步；请改用 HTTPS 页面或 localhost。', 'error');
+  } else if (syncConfig?.token && syncConfig?.gistId) {
+    setSyncStatus('已载入本机保存的同步配置。上传会覆盖云端当前版本；恢复会覆盖本机当前行程。', 'info');
+  } else {
+    setSyncStatus('首次使用：填写 GitHub Token 和同步口令，然后点「上传到云端」。另一台设备用相同 Token 和口令点「从云端恢复」。', 'info');
+  }
+  if (isNarrow() && sidebarOpen) {
+    sidebarOpen = false;
+    render('preserve');
+  }
+  syncDialog.showModal();
+  syncToken.focus();
+}
+
+async function handleSyncFind() {
+  if (syncBusy) return;
+  const draft = readSyncForm();
+  const validation = validateSyncFields(draft, { needPassphrase: false });
+  if (validation) {
+    setSyncStatus(validation, 'error');
+    return;
+  }
+  const task = startSyncTask('find');
+  setSyncStatus('正在查找你的加密云备份…', 'info');
+  try {
+    const gists = await listSyncGists(draft, { signal: task.signal });
+    if (!gists.length) {
+      setSyncStatus('没有找到行旅的云端备份。首次使用请填写同步口令后点击「上传到云端」。', 'error');
+      return;
+    }
+    syncGistId.value = gists[0].id;
+    syncConfig = normalizeSyncConfig({ ...draft, gistId: gists[0].id });
+    persistSyncConfig(syncConfig);
+    setSyncStatus(
+      `找到 ${gists.length} 个云端备份，已填入最近更新的 ${gists[0].id}（${formatDateTime(gists[0].updated_at)}）。`,
+      'ok',
+    );
+  } catch (error) {
+    if (error?.name === 'AbortError') setSyncStatus('查找云备份超时或已取消。', 'error');
+    else setSyncStatus(`查找云备份失败：${String(error?.message || error)}`, 'error');
+  } finally {
+    task.done();
+  }
+}
+
+async function handleSyncUpload() {
+  if (syncBusy) return;
+  if (pendingAi.size > 0) {
+    setSyncStatus('请等待 AI 生成结束后再上传，避免上传到不完整的行程状态。', 'info');
+    return;
+  }
+  const draft = readSyncForm();
+  const validation = validateSyncFields(draft);
+  if (validation) {
+    setSyncStatus(validation, 'error');
+    return;
+  }
+  const task = startSyncTask('upload');
+  setSyncStatus('正在加密并上传到 GitHub Gist…', 'info');
+  try {
+    const envelope = await encryptWorkspace(workspace, draft.passphrase);
+    const gist = draft.gistId
+      ? await updateSyncGist(draft, draft.gistId, envelope, { signal: task.signal })
+      : await createSyncGist(draft, envelope, { signal: task.signal });
+    syncGistId.value = gist.id;
+    syncConfig = normalizeSyncConfig({ ...draft, gistId: gist.id });
+    persistSyncConfig(syncConfig);
+    const size = Math.max(1, Math.round(JSON.stringify(envelope).length / 1024));
+    setSyncStatus(`已上传加密备份：${workspace.trips.length} 趟行程，文件约 ${size} KB。Gist 地址已填入上方。`, 'ok');
+  } catch (error) {
+    if (error?.name === 'AbortError') setSyncStatus('上传超时或已取消。', 'error');
+    else setSyncStatus(`上传失败：${String(error?.message || error)}`, 'error');
+  } finally {
+    task.done();
+  }
+}
+
+async function handleSyncPull() {
+  if (syncBusy) return;
+  if (pendingAi.size > 0) {
+    setSyncStatus('请等待 AI 生成结束后再从云端恢复。', 'info');
+    return;
+  }
+  const draft = readSyncForm();
+  const validation = validateSyncFields(draft);
+  if (validation) {
+    setSyncStatus(validation, 'error');
+    return;
+  }
+  syncConfig = normalizeSyncConfig(draft);
+  persistSyncConfig(syncConfig);
+  const task = startSyncTask('pull');
+  setSyncStatus('正在读取并解密云端备份…', 'info');
+  try {
+    let gistId = draft.gistId;
+    if (!gistId) {
+      const gists = await listSyncGists(draft, { signal: task.signal });
+      if (!gists.length) {
+        setSyncStatus('没有找到云端备份；请检查 Token 或先在其他设备上传。', 'error');
+        return;
+      }
+      gistId = gists[0].id;
+      syncGistId.value = gistId;
+    }
+    const { gist, envelope } = await fetchSyncGist(draft, gistId, { signal: task.signal });
+    const cloudWorkspace = await decryptWorkspace(envelope, draft.passphrase);
+    const normalized = normalizeState(cloudWorkspace);
+    pendingCloudWorkspace = normalized;
+    syncConfig = normalizeSyncConfig({ ...draft, gistId: gist.id });
+    persistSyncConfig(syncConfig);
+    syncConfirmText.textContent = `云端备份已解密：${normalized.trips.length} 趟行程，更新于 ${formatDateTime(gist.updated_at)}。恢复会覆盖当前本机的全部行程和对话，确定继续吗？`;
+    syncConfirm.hidden = false;
+    setSyncStatus('云端备份已就绪，请在下方确认是否覆盖本机。', 'info');
+  } catch (error) {
+    if (error?.name === 'AbortError') setSyncStatus('读取云端备份超时或已取消。', 'error');
+    else setSyncStatus(`读取云端备份失败：${String(error?.message || error)}`, 'error');
+  } finally {
+    task.done();
+  }
+}
+
+function handleSyncConfirmPull() {
+  if (!pendingCloudWorkspace) return;
+  const restored = pendingCloudWorkspace;
+  pendingCloudWorkspace = null;
+  syncConfirm.hidden = true;
+  clearAiUndo();
+  abortAllAiRequests();
+  workspace = restored;
+  imageDrafts.clear();
+  selectedTripId = workspace.activeTripId;
+  activeTab = 'plans';
+  sidebarQuery = '';
+  if (isNarrow()) sidebarOpen = false;
+  syncDialog.close();
+  persistState();
+  render('top');
+  app.querySelector('#composer-input')?.focus();
+  showToast('已从云端恢复行程。');
+}
+
+function handleSyncTokenToggle() {
+  const show = syncToken.type === 'password';
+  syncToken.type = show ? 'text' : 'password';
+  syncToggleToken.textContent = show ? '隐藏' : '显示';
+  syncToggleToken.setAttribute('aria-pressed', String(show));
+}
+
+function handleSyncSettingChange() {
+  syncConfig = readSyncForm();
+  persistSyncConfig(syncConfig);
+  if (syncConfig.autoUpload) scheduleCloudAutoUpload();
+  else window.clearTimeout(syncAutoTimer);
+}
+
+function scheduleCloudAutoUpload() {
+  window.clearTimeout(syncAutoTimer);
+  if (!syncConfig?.autoUpload || !syncConfig.token || !syncConfig.passphrase || !syncConfig.gistId) return;
+  syncAutoTimer = window.setTimeout(() => {
+    syncAutoTimer = null;
+    void runCloudAutoUpload();
+  }, 3500);
+}
+
+async function runCloudAutoUpload() {
+  if (autoUploadBusy || syncBusy) {
+    scheduleCloudAutoUpload();
+    return;
+  }
+  if (pendingAi.size > 0) {
+    scheduleCloudAutoUpload();
+    return;
+  }
+  const config = syncConfig;
+  if (!config?.autoUpload || !config.token || !config.passphrase || !config.gistId) return;
+  autoUploadBusy = true;
+  try {
+    const envelope = await encryptWorkspace(workspace, config.passphrase);
+    await updateSyncGist(config, config.gistId, envelope);
+    if (syncDialog.open && !syncBusy) {
+      setSyncStatus(`已自动上传当前行程到云端（${new Date().toLocaleTimeString('zh-CN', { hour12: false })}）。`, 'ok');
+    }
+  } catch (error) {
+    if (syncDialog.open && !syncBusy) {
+      setSyncStatus(`自动上传失败：${String(error?.message || error)}`, 'error');
+    }
+  } finally {
+    autoUploadBusy = false;
   }
 }
 
@@ -2626,6 +3350,37 @@ async function handleModelTest() {
   }
 }
 
+async function handleModelToolTest() {
+  if (modelDialogTask) return;
+  const draft = readModelForm();
+  const validation = validateModelDraft(draft);
+  if (validation) {
+    setModelStatus(validation, 'error');
+    return;
+  }
+  const task = startModelDialogTask('tools', AI_TEST_TIMEOUT_MS);
+  setModelStatus('正在测试模型能否发起工具调用…', 'info');
+  try {
+    const result = await testModelTools(draft, { signal: task.controller.signal });
+    if (modelDialogTask !== task) return;
+    const label = providerById(draft.provider)?.shortLabel || '模型';
+    setModelStatus(
+      `工具调用可用：${label} · ${draft.model} 发起了 ${result.tool} 调用${result.argsOk ? '' : '（参数格式与预期不同，但工具调用本身已返回）'}。`,
+      'ok',
+    );
+  } catch (error) {
+    if (modelDialogTask !== task) return;
+    if (error?.name === 'AbortError') {
+      setModelStatus(`工具调用测试超时（${AI_TEST_TIMEOUT_MS / 1000} 秒），请检查网络、跨域限制或模型是否支持工具。`, 'error');
+    } else {
+      setModelStatus(`工具调用测试失败：${String(error?.message || error)}`, 'error');
+    }
+  } finally {
+    finishModelDialogTask(task);
+    if (!modelDialogTask) setModelActionBusy(false);
+  }
+}
+
 function handleModelSubmit(event) {
   event.preventDefault();
   if (modelDialogTask) {
@@ -2667,7 +3422,7 @@ function wireStaticUi() {
   for (const button of document.querySelectorAll('[data-close]')) {
     button.addEventListener('click', () => button.closest('dialog')?.close());
   }
-  for (const dialog of [newTripDialog, importDialog, renameTripDialog, deleteTripDialog, modelDialog]) {
+  for (const dialog of [newTripDialog, importDialog, renameTripDialog, deleteTripDialog, syncDialog, modelDialog]) {
     dialog.addEventListener('click', (event) => {
       if (event.target === dialog) dialog.close();
     });
@@ -2683,8 +3438,30 @@ function wireStaticUi() {
   modelPicker.addEventListener('change', handleModelPickerChange);
   modelToggleKey.addEventListener('click', handleToggleModelKey);
   modelTestButton.addEventListener('click', handleModelTest);
+  modelToolsTestButton.addEventListener('click', handleModelToolTest);
   modelClearButton.addEventListener('click', handleModelClear);
   modelDialog.addEventListener('close', () => cancelModelDialogRequest());
+  syncForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void handleSyncUpload();
+  });
+  syncToggleToken.addEventListener('click', handleSyncTokenToggle);
+  syncFindButton.addEventListener('click', handleSyncFind);
+  syncUploadButton.addEventListener('click', handleSyncUpload);
+  syncPullButton.addEventListener('click', handleSyncPull);
+  syncCancelPullButton.addEventListener('click', () => {
+    pendingCloudWorkspace = null;
+    syncConfirm.hidden = true;
+    setSyncStatus('已取消恢复，本机数据未改变。', 'info');
+  });
+  syncConfirmPullButton.addEventListener('click', handleSyncConfirmPull);
+  syncAuto.addEventListener('change', handleSyncSettingChange);
+  syncRemember.addEventListener('change', handleSyncSettingChange);
+  syncDialog.addEventListener('close', () => {
+    cancelSyncTask();
+    pendingCloudWorkspace = null;
+    syncConfirm.hidden = true;
+  });
   renameTripDialog.addEventListener('close', () => { renameTripId = null; });
   deleteTripDialog.addEventListener('close', () => { deleteTripId = null; });
   importFile.addEventListener('change', async () => {
@@ -2743,12 +3520,36 @@ function wireStaticUi() {
       showToast(`已导出 ${workspace.trips.length} 趟行程：${filename}`);
     } else if (action === 'model-settings') {
       openModelDialog();
+    } else if (action === 'sync-settings') {
+      openSyncDialog();
     } else if (action === 'quick-command') {
       sendChatMessage(actionButton.getAttribute('data-command') || '');
     } else if (action === 'stop-ai') {
       const trip = currentTrip();
       if (trip) stopAiRequest(trip.id);
+    } else if (action === 'undo-ai') {
+      restoreAiUndo();
+    } else if (action === 'attach-image') {
+      app.querySelector('#image-input')?.click();
+    } else if (action === 'remove-image') {
+      const trip = currentTrip();
+      if (!trip) return;
+      imageDrafts.delete(trip.id);
+      render('preserve');
+      app.querySelector('#composer-input')?.focus();
+    } else if (action === 'toggle-voice') {
+      toggleVoiceInput();
+    } else if (action === 'speak-message') {
+      speakMessage(actionButton.getAttribute('data-message-id') || '');
     }
+  });
+
+  app.addEventListener('change', async (event) => {
+    if (event.target?.id !== 'image-input') return;
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    await handleImageFile(file);
   });
 
   app.addEventListener('input', (event) => {
@@ -2762,7 +3563,8 @@ function wireStaticUi() {
       const trip = currentTrip();
       if (trip) drafts[trip.id] = event.target.value;
       const send = app.querySelector('.chat-send');
-      if (send) send.disabled = !event.target.value.trim() || pendingAi.has(trip?.id);
+      const hasImage = Boolean(trip && imageDrafts.has(trip.id));
+      if (send) send.disabled = !(event.target.value.trim() || hasImage) || pendingAi.has(trip?.id);
       resizeComposer();
     }
   });
@@ -2806,6 +3608,7 @@ async function init() {
   wireStaticUi();
   let restoreError = null;
   let aiRestoreError = null;
+  let loadedSavedWorkspace = false;
   if (storageOK) {
     let saved = null;
     try {
@@ -2818,6 +3621,7 @@ async function init() {
       try {
         workspace = normalizeState(JSON.parse(saved));
         selectedTripId = workspace.activeTripId;
+        loadedSavedWorkspace = true;
       } catch (error) {
         restoreError = error;
       }
@@ -2829,6 +3633,12 @@ async function init() {
       } catch (error) {
         aiRestoreError = error;
         aiConfig = null;
+      }
+      try {
+        const savedSync = window.localStorage.getItem(SYNC_STORAGE_KEY);
+        if (savedSync) syncConfig = normalizeSyncConfig(JSON.parse(savedSync));
+      } catch {
+        syncConfig = null;
       }
     }
   }
@@ -2842,6 +3652,22 @@ async function init() {
     } catch (error) {
       renderFatal(error);
       return;
+    }
+  }
+
+  if (storageOK && loadedSavedWorkspace) {
+    try {
+      const savedUndo = window.localStorage.getItem(AI_UNDO_KEY);
+      if (savedUndo) {
+        const parsed = JSON.parse(savedUndo);
+        const snapshot = parsed?.snapshot ? JSON.parse(parsed.snapshot) : null;
+        const tripExists = workspace.trips.some((trip) => trip.id === parsed?.tripId);
+        if (parsed?.tripId && parsed?.snapshot && Array.isArray(snapshot?.trips) && tripExists) aiUndo = parsed;
+        else window.localStorage.removeItem(AI_UNDO_KEY);
+      }
+    } catch {
+      aiUndo = null;
+      try { window.localStorage.removeItem(AI_UNDO_KEY); } catch { /* storage unavailable */ }
     }
   }
 

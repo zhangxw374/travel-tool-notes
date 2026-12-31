@@ -8,10 +8,10 @@
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <!-- 发布静态资源时同步更新 ?v=...，避免 GitHub Pages 的缓存继续返回旧文件。 -->
-  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20261231-1125">
-  <link rel="stylesheet" href="./assets/base.css?v=20261231-1125">
-  <link rel="stylesheet" href="./assets/site.css?v=20261231-1125">
-  <link rel="stylesheet" href="./assets/chat.css?v=20261231-1125">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20261231-1200">
+  <link rel="stylesheet" href="./assets/base.css?v=20261231-1200">
+  <link rel="stylesheet" href="./assets/site.css?v=20261231-1200">
+  <link rel="stylesheet" href="./assets/chat.css?v=20261231-1200">
 </head>
 <body>
   <div id="app">
@@ -132,6 +132,62 @@
     </div>
   </dialog>
 
+  <dialog id="sync-dialog" class="sheet sheet-wide" aria-labelledby="sync-title">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <div>
+          <div class="sheet-kicker">CLOUD SYNC</div>
+          <h2 id="sync-title" class="sheet-title">云端同步</h2>
+        </div>
+        <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
+      </div>
+      <p class="sheet-intro">把行程加密后保存到你的 GitHub 私有 Gist，在另一台设备用同一个 GitHub Token 和同步口令恢复。模型 API Key 不会上传；GitHub 只能看到加密后的文件。</p>
+      <form id="sync-form">
+        <label class="web-field">
+          <span>GitHub Token</span>
+          <div class="model-key-row">
+            <input id="sync-token" name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="需要 Gists 读取和写入权限">
+            <button type="button" class="web-btn" id="toggle-sync-token" aria-controls="sync-token" aria-pressed="false">显示</button>
+          </div>
+        </label>
+        <p class="model-hint">还没有 Token？<a href="https://github.com/settings/tokens/new?scopes=gist&description=Travel%20Tool%20Notes%20Sync" target="_blank" rel="noopener noreferrer">创建一个带 gist 权限的 GitHub Token</a>。Token 只发送给 GitHub，不会经过本页服务器。</p>
+        <label class="web-field">
+          <span>同步口令（只在本机用于加密和解密）</span>
+          <input id="sync-passphrase" name="passphrase" type="password" autocomplete="off" spellcheck="false" placeholder="至少 8 个字符；忘记后无法恢复云端备份">
+        </label>
+        <label class="web-field">
+          <span>Gist 地址（可选，初次上传会自动生成）</span>
+          <input id="sync-gist-id" name="gistId" type="text" autocomplete="off" spellcheck="false" placeholder="也可以点「查找云备份」自动填入">
+        </label>
+        <label class="web-field model-check">
+          <input id="sync-remember" name="remember" type="checkbox" checked>
+          <span>在此浏览器记住同步配置（包括 GitHub Token 和同步口令，仅保存在本机）</span>
+        </label>
+        <label class="web-field model-check">
+          <input id="sync-auto" name="autoUpload" type="checkbox">
+          <span>本机改动后自动上传到云端（不自动拉取；多端同时编辑时后上传的版本会覆盖云端版本）</span>
+        </label>
+        <p class="model-security">同步文件使用 AES-GCM 加密，口令不会发送给 GitHub 或本页中转；Token 只发送给 api.github.com。云端备份包含行程、路线模型、方案和对话，不包含模型 API Key。请使用可撤销的最小权限 Token，并避免在共享电脑上勾选「记住」。</p>
+        <p id="sync-status" class="model-status" role="status" aria-live="polite"></p>
+        <div id="sync-confirm" class="sync-confirm" hidden>
+          <p id="sync-confirm-text"></p>
+          <div class="sheet-actions">
+            <button type="button" class="web-btn" id="sync-cancel-pull">取消</button>
+            <button type="button" class="web-btn web-btn-danger" id="sync-confirm-pull">确认覆盖本机</button>
+          </div>
+        </div>
+        <div class="sheet-actions sync-actions">
+          <button type="button" class="web-btn" id="sync-find-btn">查找云备份</button>
+          <div class="sync-actions-main">
+            <button type="button" class="web-btn" id="sync-upload-btn">上传到云端</button>
+            <button type="button" class="web-btn" id="sync-pull-btn">从云端恢复</button>
+            <button type="button" class="web-btn" data-close>关闭</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
   <dialog id="model-dialog" class="sheet sheet-wide" aria-labelledby="model-title">
     <div class="sheet-inner">
       <div class="sheet-head">
@@ -141,7 +197,7 @@
         </div>
         <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
       </div>
-      <p class="sheet-intro">填入自己的大模型 API Key，让右侧输入框里的普通问题由真实模型回答。本地指令仍然有效；开启下方「允许 AI 使用工具」时，模型可以通过工具新建或修改行程、导入路线模型、运行本地求解器，并按需联网搜索。</p>
+      <p class="sheet-intro">填入自己的大模型 API Key，让右侧输入框里的普通问题由真实模型回答。本地指令仍然有效；开启下方「允许 AI 使用工具」时，模型可以通过工具新建或修改行程、导入路线模型、运行本地求解器，并按需联网搜索、查询天气和路线。输入区可以附加图片（需要支持视觉的模型），也可以使用浏览器语音输入；AI 回复可朗读。</p>
       <form id="model-form">
         <div class="web-form-grid">
           <label class="web-field">
@@ -186,14 +242,15 @@
         </label>
         <label class="web-field model-check">
           <input id="model-tools-enabled" name="toolsEnabled" type="checkbox" checked>
-          <span>允许 AI 使用工具（操作行程与联网搜索）：会真实修改当前浏览器里的行程、路线模型、证据和缺口；联网搜索会把关键词发给内置中转和 DuckDuckGo；对话中会记录已执行的操作。</span>
+          <span>允许 AI 使用工具（操作行程、联网搜索、天气与路线查询）：会真实修改当前浏览器里的行程、路线模型、证据和缺口；联网搜索会把关键词发给内置中转和 DuckDuckGo/Wikipedia；天气和路线查询会经内置中转把地点名或坐标发给 Open-Meteo、OpenStreetMap/OSRM；对话中会记录已执行的操作。</span>
         </label>
-        <p class="model-security">API Key 只保存在当前浏览器，不会写入页面代码或行程导出文件。模型请求会从浏览器发往你填写的 Base URL；使用「内置中转」预设时，请求会经该中转转发给 MintCN。联网搜索会把关键词发往内置中转和 DuckDuckGo，不会自动发送行程内容。本页脚本和浏览器扩展理论上可以读取本机保存的密钥，请使用限额、可随时撤销的 Key，并避免在共享电脑上勾选「记住」。浏览器直连还要求服务商允许跨域（CORS）；「测试连接」会发送一条极小的真实请求，可能产生少量模型费用。</p>
+        <p class="model-security">API Key 只保存在当前浏览器，不会写入页面代码或行程导出文件。模型请求会从浏览器发往你填写的 Base URL；使用「内置中转」预设时，请求会经该中转转发给 MintCN。联网工具会把搜索关键词或地点名/坐标发往内置中转和相应的公开服务（DuckDuckGo/Wikipedia、Open-Meteo、OpenStreetMap/OSRM），不会自动发送完整行程。附加的图片会随请求发送给你配置的模型服务商，不保存在对话历史或导出文件中。本页脚本和浏览器扩展理论上可以读取本机保存的密钥，请使用限额、可随时撤销的 Key，并避免在共享电脑上勾选「记住」。浏览器直连还要求服务商允许跨域（CORS）；「测试连接」和「测试工具调用」会发送极小的真实请求，可能产生少量模型费用。</p>
         <p id="model-status" class="model-status" role="status" aria-live="polite"></p>
         <div class="sheet-actions model-actions">
           <button type="button" class="web-btn" id="model-clear-btn">清除配置</button>
           <div class="model-actions-main">
             <button type="button" class="web-btn" id="test-model-btn" title="发送一条极小的真实请求，可能产生少量模型费用">测试连接</button>
+            <button type="button" class="web-btn" id="test-tools-btn" title="发送一条要求模型调用无害测试工具的真实请求，可能产生少量模型费用">测试工具调用</button>
             <button type="button" class="web-btn" data-close>取消</button>
             <button type="submit" class="web-btn web-btn-primary">保存</button>
           </div>
@@ -203,7 +260,7 @@
   </dialog>
 
   <noscript>这个页面需要 JavaScript 来显示行程、运行求解器并连接模型。</noscript>
-  <script type="module" src="./assets/app.js?v=20261231-1125"></script>
+  <script type="module" src="./assets/app.js?v=20261231-1200"></script>
   <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes"}</script>
 </body>
 </html>

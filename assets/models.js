@@ -347,13 +347,24 @@ function normalizeThreadMessages(messages) {
     }
     const content = String(raw.content ?? '').trim();
     const toolCalls = Array.isArray(raw.toolCalls) ? raw.toolCalls.filter((call) => call && call.name) : [];
-    if (!content && !(raw.role === 'assistant' && toolCalls.length)) continue;
+    const images = raw.role === 'user'
+      ? (Array.isArray(raw.images) ? raw.images : [])
+        .map((image) => {
+          const dataUrl = typeof image === 'string' ? image : image?.dataUrl;
+          if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(dataUrl)) return null;
+          if (dataUrl.length > 6_000_000) return null;
+          return { dataUrl, name: String(image?.name || '') };
+        })
+        .filter(Boolean)
+      : [];
+    if (!content && !(raw.role === 'assistant' && toolCalls.length) && !images.length) continue;
     const last = merged[merged.length - 1];
-    if (last && last.role === raw.role && !last.toolCalls?.length && !toolCalls.length) {
+    if (last && last.role === raw.role && !last.toolCalls?.length && !toolCalls.length && !images.length && !last.images?.length) {
       last.content += `\n\n${content}`;
       continue;
     }
     const item = { role: raw.role, content };
+    if (images.length) item.images = images;
     if (raw.role === 'assistant') {
       if (toolCalls.length) {
         item.toolCalls = toolCalls.map((call) => ({
@@ -389,6 +400,12 @@ function anthropicToolSpec(tool) {
   };
 }
 
+function parseImageDataUrl(dataUrl) {
+  const match = String(dataUrl || '').match(/^data:(image\/(?:png|jpe?g|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) return null;
+  return { mimeType: match[1].toLowerCase(), data: match[2].replace(/\s+/g, '') };
+}
+
 function geminiSchema(value) {
   if (Array.isArray(value)) return value.map(geminiSchema);
   if (!value || typeof value !== 'object') return value;
@@ -411,7 +428,15 @@ function toAnthropicMessages(messages) {
   const out = [];
   for (const message of messages) {
     if (message.role === 'user') {
-      appendRoleBlocks(out, 'user', [{ type: 'text', text: message.content }]);
+      const blocks = [];
+      if (message.content) blocks.push({ type: 'text', text: message.content });
+      for (const image of message.images || []) {
+        const parsed = parseImageDataUrl(image.dataUrl);
+        if (parsed) {
+          blocks.push({ type: 'image', source: { type: 'base64', media_type: parsed.mimeType, data: parsed.data } });
+        }
+      }
+      appendRoleBlocks(out, 'user', blocks);
     } else if (message.role === 'assistant') {
       const blocks = [];
       if (message.content) blocks.push({ type: 'text', text: message.content });
@@ -448,7 +473,13 @@ function toGeminiContents(messages) {
   const out = [];
   for (const message of messages) {
     if (message.role === 'user') {
-      appendRoleParts(out, 'user', [{ text: message.content }]);
+      const parts = [];
+      if (message.content) parts.push({ text: message.content });
+      for (const image of message.images || []) {
+        const parsed = parseImageDataUrl(image.dataUrl);
+        if (parsed) parts.push({ inlineData: { mimeType: parsed.mimeType, data: parsed.data } });
+      }
+      appendRoleParts(out, 'user', parts);
     } else if (message.role === 'assistant') {
       const parts = [];
       if (message.content) parts.push({ text: message.content });
@@ -493,7 +524,16 @@ export function buildChatRequest(config, { system = '', messages = [], tools = [
     if (systemText) list.push({ role: 'system', content: systemText });
     for (const message of normalized) {
       if (message.role === 'user') {
-        list.push({ role: 'user', content: message.content });
+        if (message.images?.length) {
+          const parts = [];
+          if (message.content) parts.push({ type: 'text', text: message.content });
+          for (const image of message.images) {
+            parts.push({ type: 'image_url', image_url: { url: image.dataUrl } });
+          }
+          list.push({ role: 'user', content: parts });
+        } else {
+          list.push({ role: 'user', content: message.content });
+        }
       } else if (message.role === 'assistant') {
         const item = { role: 'assistant', content: message.content || '' };
         if (message.toolCalls?.length) {
@@ -910,6 +950,34 @@ export async function testModelConnection(config, { signal } = {}) {
     maxTokens: 16,
     signal,
   });
+}
+
+export async function testModelTools(config, { signal } = {}) {
+  if (!config || !config.baseUrl || !config.model) throw new Error('模型配置不完整。');
+  const tool = {
+    name: 'travel_planner_probe',
+    description: 'A harmless connectivity-check tool. Call it with {"ok": true} to prove tool use works.',
+    parameters: {
+      type: 'object',
+      properties: { ok: { type: 'boolean' } },
+      required: ['ok'],
+    },
+  };
+  const result = await chatTurn(config, {
+    system: '这是一次工具调用连通性测试。你必须调用提供的 travel_planner_probe 工具，并传入 {"ok": true}。不要只用文字回答。',
+    messages: [{ role: 'user', content: '请调用 travel_planner_probe 工具完成连接测试。' }],
+    tools: [tool],
+    signal,
+    stream: false,
+    maxTokens: 256,
+  });
+  const call = (result.toolCalls || []).find((item) => item.name === 'travel_planner_probe');
+  if (!call) {
+    throw new Error('模型没有发起工具调用；它可能不支持工具，或需要再试一次。');
+  }
+  let ok = null;
+  try { ok = JSON.parse(call.arguments || '{}')?.ok; } catch { ok = null; }
+  return { ok: true, tool: call.name, argsOk: ok === true, text: result.text || '' };
 }
 
 export async function listModels(config, { signal } = {}) {

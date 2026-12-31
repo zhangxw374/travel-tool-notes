@@ -9,9 +9,15 @@ const ROUTES = new Map([
   ['/v1/messages', 'POST'],
   ['/v1/models', 'GET'],
 ]);
-const MAX_BODY_BYTES = 1_000_000;
+const MAX_BODY_BYTES = 8_000_000;
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_SEARCH_QUERY_CHARS = 200;
+const NOMINATIM_USER_AGENT = 'TravelToolNotes/1.0 (https://zhangxw374.github.io/travel-tool-notes/)';
+const WEATHER_CACHE_TTL_MS = 10 * 60 * 1000;
+const ROUTE_CACHE_TTL_MS = 20 * 60 * 1000;
+const weatherCache = new Map();
+const geocodeCache = new Map();
+const routeCache = new Map();
 
 function isAllowedOrigin(origin) {
   if (!origin) return false;
@@ -178,6 +184,263 @@ async function handleSearch(req, res, url, cors) {
   }, cors);
 }
 
+function cacheGet(cache, key) {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    cache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function cacheSet(cache, key, value, ttlMs) {
+  if (cache.size > 300) cache.clear();
+  cache.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function weatherText(code) {
+  const value = Number(code);
+  if (value === 0) return '晴朗';
+  if (value === 1) return '大致晴朗';
+  if (value === 2) return '局部多云';
+  if (value === 3) return '阴天';
+  if (value === 45 || value === 48) return '雾';
+  if ([51, 53, 55].includes(value)) return '毛毛雨';
+  if ([56, 57].includes(value)) return '冻毛毛雨';
+  if ([61, 63, 65].includes(value)) return '雨';
+  if ([66, 67].includes(value)) return '冻雨';
+  if ([71, 73, 75].includes(value)) return '雪';
+  if (value === 77) return '米雪';
+  if ([80, 81, 82].includes(value)) return '阵雨';
+  if ([85, 86].includes(value)) return '阵雪';
+  if (value === 95) return '雷暴';
+  if (value === 96 || value === 99) return '雷暴伴冰雹';
+  return '未知天气';
+}
+
+function shortPlace(place) {
+  return {
+    name: String(place?.name || ''),
+    latitude: Number(place?.latitude),
+    longitude: Number(place?.longitude),
+    timezone: String(place?.timezone || ''),
+    country: String(place?.country || ''),
+    admin1: String(place?.admin1 || ''),
+  };
+}
+
+async function handleWeather(req, res, url, cors) {
+  if (req.method !== 'GET') return sendJson(res, 405, { error: { message: 'Method not allowed' } }, cors);
+  const location = String(url.searchParams.get('location') || '').trim().slice(0, 120);
+  if (!location) return sendJson(res, 400, { error: { message: '请提供 location（城市或地区名）。' } }, cors);
+  let days = Number.parseInt(url.searchParams.get('days') || '3', 10);
+  if (!Number.isFinite(days) || days < 1) days = 3;
+  if (days > 7) days = 7;
+  const key = `${location.toLowerCase()}|${days}`;
+  const cached = cacheGet(weatherCache, key);
+  if (cached) return sendJson(res, 200, cached, cors);
+  try {
+    const geoResponse = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(location)}&count=3&language=zh&format=json`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!geoResponse.ok) throw new Error(`Geocoding HTTP ${geoResponse.status}`);
+    const geoData = await geoResponse.json();
+    const candidates = Array.isArray(geoData?.results) ? geoData.results : [];
+    if (!candidates.length) {
+      return sendJson(res, 404, { error: { message: '没有找到这个地点，请尝试更具体的城市、地区或英文名称。' } }, cors);
+    }
+    const place = candidates[0];
+    const forecastParams = new URLSearchParams({
+      latitude: String(place.latitude),
+      longitude: String(place.longitude),
+      current: 'temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m',
+      daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
+      timezone: 'auto',
+      forecast_days: String(days),
+    });
+    const forecastResponse = await fetch(`https://api.open-meteo.com/v1/forecast?${forecastParams.toString()}`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!forecastResponse.ok) throw new Error(`Forecast HTTP ${forecastResponse.status}`);
+    const forecast = await forecastResponse.json();
+    const daily = forecast?.daily && Array.isArray(forecast.daily.time)
+      ? forecast.daily.time.map((date, index) => ({
+        date: String(date),
+        weatherCode: forecast.daily.weather_code?.[index] ?? null,
+        weather: weatherText(forecast.daily.weather_code?.[index]),
+        maxC: forecast.daily.temperature_2m_max?.[index] ?? null,
+        minC: forecast.daily.temperature_2m_min?.[index] ?? null,
+        precipitationProbability: forecast.daily.precipitation_probability_max?.[index] ?? null,
+      }))
+      : [];
+    const current = forecast?.current && typeof forecast.current === 'object'
+      ? {
+        time: forecast.current.time || '',
+        temperatureC: forecast.current.temperature_2m ?? null,
+        apparentC: forecast.current.apparent_temperature ?? null,
+        precipitationMm: forecast.current.precipitation ?? null,
+        weatherCode: forecast.current.weather_code ?? null,
+        weather: weatherText(forecast.current.weather_code),
+        windKmh: forecast.current.wind_speed_10m ?? null,
+      }
+      : null;
+    const payload = {
+      ok: true,
+      query: location,
+      source: 'Open-Meteo',
+      location: {
+        ...shortPlace(place),
+        display: [place.name, place.admin1, place.country].filter(Boolean).join(' · '),
+      },
+      candidates: candidates.map(shortPlace),
+      current,
+      daily,
+      note: '天气来自 Open-Meteo 的当前观测和短期预报，最长 7 天；不是实时预警，出行前请以当地气象部门为准。',
+      fetchedAt: new Date().toISOString(),
+    };
+    cacheSet(weatherCache, key, payload, WEATHER_CACHE_TTL_MS);
+    return sendJson(res, 200, payload, cors);
+  } catch {
+    return sendJson(res, 502, { error: { message: '天气查询暂时不可用，请稍后重试。' } }, cors);
+  }
+}
+
+function coordinatePair(value) {
+  const match = String(value || '').trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,3}(?:\.\d+)?)$/);
+  if (!match) return null;
+  const latitude = Number(match[1]);
+  const longitude = Number(match[2]);
+  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
+  return { name: `坐标 ${latitude}, ${longitude}`, latitude, longitude, timezone: '', country: '', admin1: '' };
+}
+
+async function geocodeRoutePlace(query) {
+  const coordinates = coordinatePair(query);
+  if (coordinates) return { ...coordinates, geocoder: 'coordinates' };
+  const key = query.toLowerCase();
+  const cached = cacheGet(geocodeCache, key);
+  if (cached) return cached;
+  let place = null;
+  try {
+    const response = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(query)}&accept-language=zh-CN,zh;q=0.9,en;q=0.8`, {
+      headers: {
+        'User-Agent': NOMINATIM_USER_AGENT,
+        Accept: 'application/json',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (response.ok) {
+      const results = await response.json();
+      const item = Array.isArray(results) ? results[0] : null;
+      if (item) {
+        place = {
+          name: String(item.display_name || item.name || query),
+          latitude: Number(item.lat),
+          longitude: Number(item.lon),
+          timezone: '',
+          country: '',
+          admin1: '',
+          geocoder: 'Nominatim / OpenStreetMap',
+        };
+      }
+    }
+  } catch {
+    place = null;
+  }
+  if (!place) {
+    try {
+      const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1&language=zh&format=json`, {
+        signal: AbortSignal.timeout(10000),
+      });
+      if (response.ok) {
+        const data = await response.json();
+        const item = Array.isArray(data?.results) ? data.results[0] : null;
+        if (item) {
+          place = {
+            ...shortPlace(item),
+            name: [item.name, item.admin1, item.country].filter(Boolean).join(' · ') || query,
+            geocoder: 'Open-Meteo geocoding（城市级）',
+          };
+        }
+      }
+    } catch {
+      place = null;
+    }
+  }
+  if (!place || !Number.isFinite(place.latitude) || !Number.isFinite(place.longitude)) return null;
+  const normalized = {
+    name: place.name,
+    latitude: place.latitude,
+    longitude: place.longitude,
+    timezone: place.timezone || '',
+    country: place.country || '',
+    admin1: place.admin1 || '',
+    geocoder: place.geocoder || 'geocoder',
+  };
+  cacheSet(geocodeCache, key, normalized, 24 * 60 * 60 * 1000);
+  return normalized;
+}
+
+async function handleMapRoute(req, res, url, cors) {
+  if (req.method !== 'GET') return sendJson(res, 405, { error: { message: 'Method not allowed' } }, cors);
+  const fromQuery = String(url.searchParams.get('from') || '').trim().slice(0, 200);
+  const toQuery = String(url.searchParams.get('to') || '').trim().slice(0, 200);
+  const mode = url.searchParams.get('mode') === 'drive' ? 'drive' : 'walk';
+  if (!fromQuery || !toQuery) {
+    return sendJson(res, 400, { error: { message: '请提供 from 和 to（地点名或 "纬度,经度"）。' } }, cors);
+  }
+  const key = `${mode}|${fromQuery.toLowerCase()}|${toQuery.toLowerCase()}`;
+  const cached = cacheGet(routeCache, key);
+  if (cached) return sendJson(res, 200, cached, cors);
+  try {
+    const from = await geocodeRoutePlace(fromQuery);
+    if (!from) return sendJson(res, 404, { error: { message: `没有找到出发地「${fromQuery}」。` } }, cors);
+    if (!coordinatePair(fromQuery) && !coordinatePair(toQuery)) await wait(1100);
+    const to = await geocodeRoutePlace(toQuery);
+    if (!to) return sendJson(res, 404, { error: { message: `没有找到目的地「${toQuery}」。` } }, cors);
+    const base = mode === 'walk'
+      ? 'https://routing.openstreetmap.de/routed-foot/route/v1/foot'
+      : 'https://router.project-osrm.org/route/v1/driving';
+    const routeUrl = `${base}/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?overview=false&steps=false&alternatives=false`;
+    const response = await fetch(routeUrl, {
+      headers: { 'User-Agent': NOMINATIM_USER_AGENT, Accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(`Routing HTTP ${response.status}`);
+    const data = await response.json();
+    const route = data?.routes?.[0];
+    if (data?.code !== 'Ok' || !route) throw new Error('Routing returned no route');
+    const distanceMeters = Math.round(Number(route.distance));
+    const durationSeconds = Math.round(Number(route.duration));
+    const payload = {
+      ok: true,
+      mode,
+      modeLabel: mode === 'walk' ? '步行' : '驾车',
+      from,
+      to,
+      distanceMeters,
+      durationSeconds,
+      durationMinutes: Math.round(durationSeconds / 60),
+      source: mode === 'walk'
+        ? 'OpenStreetMap / OSRM routed-foot（FOSSGIS）'
+        : 'OpenStreetMap / OSRM demo（project-osrm）',
+      attribution: '© OpenStreetMap contributors',
+      note: '距离和时间为公开路径规划估算，不含实时路况、排队、轮渡/公交班次或通行限制；不要用于安全关键导航。',
+      fetchedAt: new Date().toISOString(),
+    };
+    cacheSet(routeCache, key, payload, ROUTE_CACHE_TTL_MS);
+    return sendJson(res, 200, payload, cors);
+  } catch {
+    return sendJson(res, 502, { error: { message: '路线查询暂时不可用，请稍后重试或检查地点名称。' } }, cors);
+  }
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://relay.local');
   const origin = req.headers.origin || '';
@@ -197,6 +460,8 @@ async function handle(req, res) {
 
   if (!allowed) return sendJson(res, 403, { error: { message: 'Origin not allowed' } });
   if (url.pathname === '/api/search') return handleSearch(req, res, url, cors);
+  if (url.pathname === '/api/weather') return handleWeather(req, res, url, cors);
+  if (url.pathname === '/api/map/route') return handleMapRoute(req, res, url, cors);
   if (!ROUTES.has(url.pathname)) return sendJson(res, 404, { error: { message: 'Not found' } }, cors);
   if (req.method !== ROUTES.get(url.pathname)) {
     return sendJson(res, 405, { error: { message: 'Method not allowed' } }, cors);

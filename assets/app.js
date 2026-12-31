@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1605';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1625';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1605';
+} from './models.js?v=20261231-1625';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,7 +24,7 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1605';
+} from './sync.js?v=20261231-1625';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -528,32 +528,92 @@ function removeFreshPlaceholders(exceptId = null) {
   if (ids.has(selectedTripId)) selectedTripId = workspace.trips[0]?.id || null;
 }
 
-function createInitialWorkspace() {
+function createFreshConversationTrip() {
   const date = localDateText();
-  const id = `new-chat-${date}`;
-  return normalizeState({
-    schemaVersion: 1,
-    activeTripId: id,
-    trips: [{
-      id,
-      placeholder: true,
-      title: NEW_CONVERSATION_TITLE,
-      destination: '',
-      date,
-      summary: '',
-      constraints: [],
-      planning: null,
-      plans: [],
-      itinerary: [],
-      evidence: [],
-      gaps: [],
-      chat: [],
-      routeModel: null,
-      solver: null,
-      updatedAt: new Date().toISOString(),
-    }],
-    deletedTrips: [],
+  let id = `new-chat-${date}`;
+  let suffix = 2;
+  while (workspace?.trips?.some((trip) => trip.id === id)) {
+    id = `new-chat-${date}-${suffix}`;
+    suffix += 1;
+  }
+  return normalizeTrip({
+    id,
+    placeholder: true,
+    title: NEW_CONVERSATION_TITLE,
+    destination: '',
+    date,
+    summary: '',
+    constraints: [],
+    planning: null,
+    plans: [],
+    itinerary: [],
+    evidence: [],
+    gaps: [],
+    chat: [],
+    routeModel: null,
+    solver: null,
+    updatedAt: new Date().toISOString(),
   });
+}
+
+function createInitialWorkspace() {
+  const trip = createFreshConversationTrip();
+  return {
+    schemaVersion: 1,
+    activeTripId: trip.id,
+    trips: [trip],
+    deletedTrips: [],
+  };
+}
+
+function ensureFreshConversation() {
+  if (!workspace) return null;
+  let fresh = workspace.trips.find(isFreshConversation);
+  if (!fresh) {
+    fresh = createFreshConversationTrip();
+    workspace.trips.push(fresh);
+  } else {
+    fresh.title = NEW_CONVERSATION_TITLE;
+    fresh.date = localDateText();
+    fresh.updatedAt = new Date().toISOString();
+  }
+  workspace.activeTripId = fresh.id;
+  selectedTripId = fresh.id;
+  activeTab = 'plans';
+  sidebarQuery = '';
+  if (isNarrow()) sidebarOpen = false;
+  return fresh;
+}
+
+function startNewConversation() {
+  if (!workspace) return;
+  const current = currentTrip();
+  if (current && isFreshConversation(current)) {
+    if (isNarrow() && sidebarOpen) {
+      sidebarOpen = false;
+      render('preserve');
+    }
+    app.querySelector('#composer-input')?.focus();
+    return;
+  }
+  ensureFreshConversation();
+  render('top');
+  app.querySelector('#composer-input')?.focus();
+}
+
+function withoutFreshConversations(state) {
+  if (!state || !Array.isArray(state.trips)) return null;
+  const trips = state.trips.filter((trip) => !isFreshConversation(trip));
+  if (!trips.length) return null;
+  const activeTripId = trips.some((trip) => trip.id === state.activeTripId)
+    ? state.activeTripId
+    : trips[0].id;
+  return {
+    schemaVersion: state.schemaVersion ?? 1,
+    activeTripId,
+    trips,
+    deletedTrips: Array.isArray(state.deletedTrips) ? state.deletedTrips : [],
+  };
 }
 
 function currentPlanningConfirmationKeys(trip) {
@@ -3217,7 +3277,7 @@ function helpText() {
     ai.ready ? '可用的是本地指令和已配置的大模型：' : '可用的是本地指令；另可在「模型」中接入自己的大模型：',
     '• 重新求解 — 重算当前路线模型',
     '• 查看方案 / 行程 / 地图 / 证据 / 缺口 — 切换结果视图',
-    '• 新建旅行 — 打开新行程表单',
+    '• 新建旅行 — 进入新的空白对话；可直接描述需求或填写旅行条件',
     '• 编辑条件 — 修改当前行程的名称、日期和已保存的旅行条件',
     '• 导入 / 导出 — 本机 JSON 数据',
     '• 模型设置 — 打开模型配置（服务商、模型、API Key）',
@@ -3374,7 +3434,7 @@ function handleInstruction(trip, text) {
     return { reply: '已打开条件编辑表单。修改后保存，现有路线模型和对话会保留；路线条件变化后需要重新求解。', scroll: 'latest', open: 'edit' };
   }
   if (/^(新建旅行|新建一趟旅行|新建一趟|新建对话|newtrip|new)$/.test(cleaned)) {
-    return { reply: '已打开新建旅行表单。填写后会创建一趟独立的空白行程。', scroll: 'latest', open: 'new' };
+    return { reply: '已新建一个空白「新对话」。可直接描述需求，或点「填写旅行条件」打开条件表单。', scroll: 'latest', open: 'new' };
   }
   if (/^(导入|import)$/.test(cleaned)) {
     return { reply: '已打开导入对话框。可以粘贴完整的行程文件、单趟 Trip 或 routeModel JSON。', scroll: 'latest', open: 'import' };
@@ -3405,6 +3465,7 @@ function openEditTripDialog(trip) {
     showToast('AI 正在生成回复，请先停止或等待完成后再编辑条件。', 'error');
     return;
   }
+  const creating = isBlankTripData(trip);
   editingTripId = trip.id;
   newTripForm.reset();
   newTripError.textContent = '';
@@ -3417,10 +3478,12 @@ function openEditTripDialog(trip) {
     const field = fields.namedItem(name);
     if (field) field.value = String(planning[name] ?? '');
   }
-  newTripKicker.textContent = 'EDIT TRIP';
-  newTripTitle.textContent = '编辑旅行条件';
-  newTripIntro.textContent = '修改行程名称、日期和已保存的规划条件。保存后保留现有路线模型、方案、证据和对话；路线条件、目的地或日期变化后需要重新求解。';
-  newTripSubmit.textContent = '保存条件';
+  newTripKicker.textContent = creating ? 'NEW TRIP' : 'EDIT TRIP';
+  newTripTitle.textContent = creating ? '填写旅行条件' : '编辑旅行条件';
+  newTripIntro.textContent = creating
+    ? '填写你能确定的条件；不确定的可以留空，让 AI 在对话里追问或查证。保存后会创建这趟行程，不会复制或继承其他行程的日期、同行者、证据和路线。'
+    : '修改行程名称、日期和已保存的规划条件。保存后保留现有路线模型、方案、证据和对话；路线条件、目的地或日期变化后需要重新求解。';
+  newTripSubmit.textContent = creating ? '创建行程' : '保存条件';
   if (isNarrow() && sidebarOpen) {
     sidebarOpen = false;
     render('preserve');
@@ -3546,7 +3609,7 @@ function sendChatMessage(overrideText) {
     if (outcome.reply) addChatMessage(trip, 'assistant', outcome.reply);
     const saved = persistState();
     render(outcome.scroll || 'latest');
-    if (outcome.open === 'new') openNewTripDialog();
+    if (outcome.open === 'new') startNewConversation();
     else if (outcome.open === 'edit') openEditTripDialog(trip);
     else if (outcome.open === 'import') openImportDialog();
     else if (outcome.open === 'model') openModelDialog();
@@ -3742,6 +3805,7 @@ async function handleNewTripSubmit(event) {
     if (editingTripId) {
       const trip = workspace.trips.find((item) => item.id === editingTripId);
       if (!trip) throw new Error('没有找到要编辑的行程。');
+      const creating = isBlankTripData(trip);
       const outcome = updateTripFromForm(trip, formData);
       if (!outcome.changed.length) {
         newTripDialog.close();
@@ -3751,13 +3815,15 @@ async function handleNewTripSubmit(event) {
       clearAiUndo();
       newTripDialog.close();
       const saved = persistState();
-      render('preserve');
+      render(creating ? 'top' : 'preserve');
       app.querySelector('#composer-input')?.focus();
-      const message = outcome.needsSolve
-        ? (trip.routeModel
-          ? '已保存条件。现有路线可能已不匹配，请重新求解；若天数或日期已变，需要先让 AI 更新路线模型的 day 标注。'
-          : '已保存条件。之后可以让 AI 按新条件生成路线模型并求解。')
-        : `已保存「${trip.title}」的条件。`;
+      const message = creating
+        ? `已创建「${trip.title}」。之后可以让 AI 按新条件生成路线模型并求解。`
+        : outcome.needsSolve
+          ? (trip.routeModel
+            ? '已保存条件。现有路线可能已不匹配，请重新求解；若天数或日期已变，需要先让 AI 更新路线模型的 day 标注。'
+            : '已保存条件。之后可以让 AI 按新条件生成路线模型并求解。')
+          : `已保存「${trip.title}」的条件。`;
       showToast(message, saved ? 'info' : 'error');
       if (!saved) showToast('已保存，但当前浏览器无法本地保存；刷新后会丢失。', 'error');
       return;
@@ -4427,10 +4493,15 @@ async function handleSyncUpload() {
     setSyncStatus(validation, 'error');
     return;
   }
+  const syncable = withoutFreshConversations(workspace);
+  if (!syncable) {
+    setSyncStatus('当前只有空白「新对话」，还没有可上传的正式行程。请先填写条件或与 AI 对话。', 'info');
+    return;
+  }
   const task = startSyncTask('upload');
   setSyncStatus('正在加密并上传到 GitHub Gist…', 'info');
   try {
-    const envelope = await encryptWorkspace(workspace, draft.passphrase);
+    const envelope = await encryptWorkspace(syncable, draft.passphrase);
     const gist = draft.gistId
       ? await updateSyncGist(draft, draft.gistId, envelope, { signal: task.signal })
       : await createSyncGist(draft, envelope, { signal: task.signal });
@@ -4438,7 +4509,7 @@ async function handleSyncUpload() {
     syncConfig = normalizeSyncConfig({ ...draft, gistId: gist.id });
     persistSyncConfig(syncConfig);
     const size = Math.max(1, Math.round(JSON.stringify(envelope).length / 1024));
-    setSyncStatus(`已上传加密备份：${workspace.trips.length} 趟行程，文件约 ${size} KB。Gist 地址已填入上方。`, 'ok');
+    setSyncStatus(`已上传加密备份：${syncable.trips.length} 趟行程，文件约 ${size} KB。Gist 地址已填入上方。`, 'ok');
   } catch (error) {
     if (error?.name === 'AbortError') setSyncStatus('上传超时或已取消。', 'error');
     else setSyncStatus(`上传失败：${String(error?.message || error)}`, 'error');
@@ -4477,10 +4548,15 @@ async function handleSyncPull() {
     const { gist, envelope } = await fetchSyncGist(draft, gistId, { signal: task.signal });
     const cloudWorkspace = await decryptWorkspace(envelope, draft.passphrase);
     const normalized = normalizeState(cloudWorkspace);
-    pendingCloudWorkspace = normalized;
+    const syncable = withoutFreshConversations(normalized);
+    if (!syncable) {
+      setSyncStatus('云端备份只有空白「新对话」，没有可恢复的正式行程。', 'error');
+      return;
+    }
+    pendingCloudWorkspace = syncable;
     syncConfig = normalizeSyncConfig({ ...draft, gistId: gist.id });
     persistSyncConfig(syncConfig);
-    syncConfirmText.textContent = `云端备份已解密：${normalized.trips.length} 趟行程，更新于 ${formatDateTime(gist.updated_at)}。恢复会覆盖当前本机的全部行程和对话，确定继续吗？`;
+    syncConfirmText.textContent = `云端备份已解密：${syncable.trips.length} 趟行程，更新于 ${formatDateTime(gist.updated_at)}。恢复会覆盖当前本机的全部行程和对话，确定继续吗？`;
     syncConfirm.hidden = false;
     setSyncStatus('云端备份已就绪，请在下方确认是否覆盖本机。', 'info');
   } catch (error) {
@@ -4564,7 +4640,7 @@ function shouldDeferMergedApply() {
   return false;
 }
 
-function applyCloudMergedWorkspace(merged) {
+function applyCloudMergedWorkspace(merged, preservedFresh = null, freshWasActive = false) {
   const normalized = normalizeState(merged);
   workspace = normalized;
   if (!workspace.trips.some((trip) => trip.id === selectedTripId)) {
@@ -4574,6 +4650,14 @@ function applyCloudMergedWorkspace(merged) {
     workspace.activeTripId = selectedTripId;
   }
   removeFreshPlaceholders();
+  if (preservedFresh && isFreshConversation(preservedFresh)) {
+    workspace.trips.push(preservedFresh);
+    if (freshWasActive) {
+      selectedTripId = preservedFresh.id;
+      workspace.activeTripId = preservedFresh.id;
+      activeTab = 'plans';
+    }
+  }
   if (!workspace.trips.some((trip) => trip.id === selectedTripId)) {
     selectedTripId = workspace.activeTripId;
     activeTab = 'plans';
@@ -4609,8 +4693,17 @@ async function runCloudAutoSync() {
       scheduleCloudAutoSync(1500);
       return;
     }
-    const remote = normalizeState(await decryptWorkspace(envelope, config.passphrase));
-    const localBefore = normalizeState(workspace);
+    const remoteRaw = normalizeState(await decryptWorkspace(envelope, config.passphrase));
+    const remote = withoutFreshConversations(remoteRaw) || {
+      schemaVersion: 1,
+      activeTripId: '',
+      trips: [],
+      deletedTrips: remoteRaw.deletedTrips,
+    };
+    const localBefore = withoutFreshConversations(workspace);
+    if (!localBefore) return;
+    const preservedFresh = workspace.trips.find(isFreshConversation) || null;
+    const freshWasActive = Boolean(preservedFresh && selectedTripId === preservedFresh.id);
     const merged = mergeWorkspaces(localBefore, remote);
     if (!merged.trips.length) throw new Error('合并后没有行程，已暂停自动同步。');
     const localString = JSON.stringify(localBefore);
@@ -4621,11 +4714,11 @@ async function runCloudAutoSync() {
         scheduleCloudAutoSync(1800);
         return;
       }
-      applyCloudMergedWorkspace(merged);
+      applyCloudMergedWorkspace(merged, preservedFresh, freshWasActive);
       showToast('已从云端合并最新行程。');
     }
-    const mergedAfter = normalizeState(workspace);
-    if (JSON.stringify(mergedAfter) !== remoteString) {
+    const mergedAfter = withoutFreshConversations(workspace);
+    if (mergedAfter && JSON.stringify(mergedAfter) !== remoteString) {
       const newEnvelope = await encryptWorkspace(mergedAfter, config.passphrase);
       await updateSyncGist(config, config.gistId, newEnvelope);
     }
@@ -4916,7 +5009,7 @@ function wireStaticUi() {
     } else if (action === 'delete-trip') {
       openDeleteTripDialog(actionButton.getAttribute('data-trip-id') || '');
     } else if (action === 'new-trip') {
-      openNewTripDialog();
+      startNewConversation();
     } else if (action === 'edit-trip') {
       const trip = currentTrip();
       if (trip) openEditTripDialog(trip);
@@ -5054,8 +5147,8 @@ async function init() {
 
   if (!workspace) {
     workspace = createInitialWorkspace();
-    selectedTripId = workspace.activeTripId;
   }
+  ensureFreshConversation();
 
   if (storageOK && loadedSavedWorkspace) {
     try {

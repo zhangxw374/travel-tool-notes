@@ -34,7 +34,7 @@ export function normalizeSyncConfig(raw) {
     passphrase: typeof config.passphrase === 'string' ? config.passphrase.slice(0, 1024) : '',
     gistId: text(config.gistId, 200),
     remember: config.remember !== false,
-    autoUpload: config.autoUpload === true,
+    autoSync: config.autoSync === true || config.autoUpload === true,
   };
 }
 
@@ -106,6 +106,102 @@ export async function decryptWorkspace(envelope, passphrase) {
     if (error?.message === '解密后的同步内容不是有效行程数据。') throw error;
     throw new Error('口令错误或云端备份已损坏。');
   }
+}
+
+function timestamp(value) {
+  const parsed = Date.parse(String(value || ''));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function mergeChatMessages(localChat, remoteChat) {
+  const byId = new Map();
+  const anonymous = [];
+  for (const source of [localChat, remoteChat]) {
+    for (const raw of Array.isArray(source) ? source : []) {
+      if (!isObject(raw)) continue;
+      const copy = cloneJson(raw);
+      if (copy.id) {
+        if (!byId.has(copy.id)) byId.set(copy.id, copy);
+      } else {
+        anonymous.push(copy);
+      }
+    }
+  }
+  return [...byId.values(), ...anonymous].sort((left, right) => {
+    const timeDelta = timestamp(left.time) - timestamp(right.time);
+    if (timeDelta !== 0) return timeDelta;
+    return String(left.id || '').localeCompare(String(right.id || ''));
+  });
+}
+
+/**
+ * Merge two workspace snapshots for two-way sync.
+ * - Non-chat fields of the same trip come from the version with the newer updatedAt.
+ * - Chat messages are unioned by message id and sorted by time.
+ * - deletedTrips tombstones remove trips unless a trip has a newer updatedAt.
+ */
+export function mergeWorkspaces(local, remote) {
+  const localTrips = Array.isArray(local?.trips) ? local.trips : [];
+  const remoteTrips = Array.isArray(remote?.trips) ? remote.trips : [];
+  const byId = new Map();
+  for (const trip of localTrips) {
+    if (trip?.id) byId.set(trip.id, { local: trip });
+  }
+  for (const trip of remoteTrips) {
+    if (!trip?.id) continue;
+    const entry = byId.get(trip.id) || {};
+    entry.remote = trip;
+    byId.set(trip.id, entry);
+  }
+  const tombstones = new Map();
+  for (const source of [local, remote]) {
+    for (const item of Array.isArray(source?.deletedTrips) ? source.deletedTrips : []) {
+      if (!item?.id) continue;
+      const at = timestamp(item.deletedAt);
+      if (!tombstones.has(item.id) || at > tombstones.get(item.id)) tombstones.set(item.id, at);
+    }
+  }
+  const mergedById = new Map();
+  for (const [id, entry] of byId) {
+    const left = entry.local || null;
+    const right = entry.remote || null;
+    const base = left && right
+      ? (timestamp(left.updatedAt) >= timestamp(right.updatedAt) ? left : right)
+      : (left || right);
+    if (!base) continue;
+    const merged = cloneJson(base);
+    if (left && right) {
+      merged.chat = mergeChatMessages(left.chat, right.chat);
+      const newest = Math.max(timestamp(left.updatedAt), timestamp(right.updatedAt));
+      if (newest > 0) merged.updatedAt = new Date(newest).toISOString();
+    }
+    const deletedAt = tombstones.get(id);
+    if (deletedAt && deletedAt >= timestamp(merged.updatedAt)) continue;
+    if (deletedAt) tombstones.delete(id);
+    mergedById.set(id, merged);
+  }
+  const ordered = [];
+  const included = new Set();
+  for (const trip of [...localTrips, ...remoteTrips]) {
+    if (!trip?.id || included.has(trip.id) || !mergedById.has(trip.id)) continue;
+    ordered.push(mergedById.get(trip.id));
+    included.add(trip.id);
+  }
+  let activeTripId = local?.activeTripId;
+  if (!ordered.some((trip) => trip.id === activeTripId)) activeTripId = remote?.activeTripId;
+  if (!ordered.some((trip) => trip.id === activeTripId)) activeTripId = ordered[0]?.id || '';
+  return {
+    schemaVersion: 1,
+    activeTripId,
+    trips: ordered,
+    deletedTrips: [...tombstones.entries()]
+      .map(([id, deletedAt]) => ({ id, deletedAt: new Date(deletedAt).toISOString() }))
+      .sort((left, right) => timestamp(left.deletedAt) - timestamp(right.deletedAt)),
+  };
 }
 
 function githubHeaders(token) {

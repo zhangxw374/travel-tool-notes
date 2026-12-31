@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1200';
+} from './models.js?v=20261231-1230';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -19,10 +19,11 @@ import {
   encryptWorkspace,
   fetchSyncGist,
   listSyncGists,
+  mergeWorkspaces,
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1200';
+} from './sync.js?v=20261231-1230';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -120,7 +121,9 @@ let syncBusy = false;
 let syncAbort = null;
 let pendingCloudWorkspace = null;
 let syncAutoTimer = null;
-let autoUploadBusy = false;
+let cloudPollTimer = null;
+let autoSyncBusy = false;
+let applyingCloudSync = false;
 const imageDrafts = new Map();
 let speechRecognition = null;
 let speechListeningTripId = null;
@@ -332,14 +335,48 @@ function normalizeState(raw) {
   const activeTripId = typeof raw.activeTripId === 'string' && ids.has(raw.activeTripId)
     ? raw.activeTripId
     : trips[0].id;
-  return { schemaVersion: 1, activeTripId, trips };
+  const deletedTrips = [];
+  if (Array.isArray(raw.deletedTrips)) {
+    const seenDeleted = new Set();
+    for (const item of raw.deletedTrips) {
+      if (!item || typeof item !== 'object' || typeof item.id !== 'string' || seenDeleted.has(item.id)) continue;
+      const deletedAt = typeof item.deletedAt === 'string' && Number.isFinite(Date.parse(item.deletedAt))
+        ? item.deletedAt
+        : null;
+      if (!deletedAt) continue;
+      seenDeleted.add(item.id);
+      deletedTrips.push({ id: item.id, deletedAt });
+    }
+  }
+  return { schemaVersion: 1, activeTripId, trips, deletedTrips };
+}
+
+function addTripTombstone(tripId) {
+  if (!tripId) return;
+  if (!Array.isArray(workspace.deletedTrips)) workspace.deletedTrips = [];
+  const now = new Date().toISOString();
+  workspace.deletedTrips = workspace.deletedTrips.filter((item) => item?.id !== tripId);
+  workspace.deletedTrips.push({ id: tripId, deletedAt: now });
+  if (workspace.deletedTrips.length > 500) {
+    workspace.deletedTrips.sort((left, right) => Date.parse(left.deletedAt) - Date.parse(right.deletedAt));
+    workspace.deletedTrips = workspace.deletedTrips.slice(-500);
+  }
+}
+
+function clearTripTombstone(tripId) {
+  if (!tripId || !Array.isArray(workspace.deletedTrips)) return;
+  workspace.deletedTrips = workspace.deletedTrips.filter((item) => item?.id !== tripId);
+}
+
+function touchTrip(trip) {
+  if (trip) trip.updatedAt = new Date().toISOString();
 }
 
 function persistState() {
   if (!storageOK) return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-    scheduleCloudAutoUpload();
+    if (!applyingCloudSync) scheduleCloudAutoSync();
     return true;
   } catch {
     storageOK = false;
@@ -2301,7 +2338,7 @@ function helpText() {
     '• 新建旅行 — 打开新行程表单',
     '• 导入 / 导出 — 本机 JSON 数据',
     '• 模型设置 — 打开模型配置（服务商、模型、API Key）',
-    '• 云端同步 — 用 GitHub Token 和同步口令，把行程加密保存到私有 Gist 或多设备恢复',
+    '• 云端同步 — 用 GitHub Token 和同步口令，把行程加密保存到私有 Gist，并支持多设备自动双向合并',
     '• AI 工具 — 开启工具调用后，模型可新建/修改行程、导入路线模型、运行本地求解器，并按需搜索、查天气和路线',
     '• AI 撤销 — AI 修改行程后，输入区上方可一键撤销最近一次修改',
     '• 图片 / 语音 — 输入区可附加一张图片（需支持视觉的模型）或使用浏览器语音输入；AI 回复可点「朗读」',
@@ -2466,6 +2503,7 @@ function handleRenameTripSubmit(event) {
     return;
   }
   trip.title = title;
+  touchTrip(trip);
   clearAiUndo();
   renameTripDialog.close();
   persistState();
@@ -2504,6 +2542,7 @@ function confirmDeleteTrip() {
     try { entry.controller.abort(); } catch { /* already settled */ }
     pendingAi.delete(trip.id);
   }
+  addTripTombstone(trip.id);
   workspace.trips = workspace.trips.filter((item) => item.id !== trip.id);
   delete drafts[trip.id];
   imageDrafts.delete(trip.id);
@@ -2589,6 +2628,7 @@ function createTripFromValues(values) {
     id = `${base}-${suffix}`;
     suffix += 1;
   }
+  clearTripTombstone(id);
 
   const constraints = [];
   if (travelers) constraints.push({ id: 'travelers', label: '同行与起点', value: travelers });
@@ -2669,6 +2709,8 @@ function mergeImportedState(incoming) {
   let added = 0;
   let updated = 0;
   for (const trip of incoming.trips) {
+    clearTripTombstone(trip.id);
+    touchTrip(trip);
     const index = workspace.trips.findIndex((item) => item.id === trip.id);
     if (index >= 0) {
       workspace.trips[index] = trip;
@@ -2985,7 +3027,7 @@ function fillSyncForm(config) {
   syncPassphrase.value = value.passphrase;
   syncGistId.value = value.gistId;
   syncRemember.checked = storageOK && value.remember;
-  syncAuto.checked = value.autoUpload;
+  syncAuto.checked = value.autoSync;
   syncRemember.disabled = !storageOK;
   syncAuto.disabled = false;
   syncToken.type = 'password';
@@ -2999,7 +3041,7 @@ function readSyncForm() {
     passphrase: syncPassphrase.value,
     gistId: syncGistId.value,
     remember: storageOK && syncRemember.checked,
-    autoUpload: syncAuto.checked,
+    autoSync: syncAuto.checked,
   });
 }
 
@@ -3083,7 +3125,7 @@ function openSyncDialog() {
 }
 
 async function handleSyncFind() {
-  if (syncBusy) return;
+  if (syncBusy || autoSyncBusy) return;
   const draft = readSyncForm();
   const validation = validateSyncFields(draft, { needPassphrase: false });
   if (validation) {
@@ -3114,7 +3156,7 @@ async function handleSyncFind() {
 }
 
 async function handleSyncUpload() {
-  if (syncBusy) return;
+  if (syncBusy || autoSyncBusy) return;
   if (pendingAi.size > 0) {
     setSyncStatus('请等待 AI 生成结束后再上传，避免上传到不完整的行程状态。', 'info');
     return;
@@ -3146,7 +3188,7 @@ async function handleSyncUpload() {
 }
 
 async function handleSyncPull() {
-  if (syncBusy) return;
+  if (syncBusy || autoSyncBusy) return;
   if (pendingAi.size > 0) {
     setSyncStatus('请等待 AI 生成结束后再从云端恢复。', 'info');
     return;
@@ -3216,46 +3258,121 @@ function handleSyncTokenToggle() {
   syncToggleToken.setAttribute('aria-pressed', String(show));
 }
 
+function setupCloudAutoSync() {
+  window.clearInterval(cloudPollTimer);
+  cloudPollTimer = null;
+  if (!syncConfig?.autoSync) return;
+  cloudPollTimer = window.setInterval(() => {
+    if (syncConfig?.autoSync) scheduleCloudAutoSync(0);
+  }, 30000);
+}
+
+function scheduleCloudAutoSync(delayMs = 3500) {
+  window.clearTimeout(syncAutoTimer);
+  syncAutoTimer = null;
+  if (!syncConfig?.autoSync || !syncConfig.token || !syncConfig.passphrase || !syncConfig.gistId) return;
+  syncAutoTimer = window.setTimeout(() => {
+    syncAutoTimer = null;
+    void runCloudAutoSync();
+  }, Math.max(250, delayMs));
+}
+
 function handleSyncSettingChange() {
   syncConfig = readSyncForm();
   persistSyncConfig(syncConfig);
-  if (syncConfig.autoUpload) scheduleCloudAutoUpload();
-  else window.clearTimeout(syncAutoTimer);
-}
-
-function scheduleCloudAutoUpload() {
-  window.clearTimeout(syncAutoTimer);
-  if (!syncConfig?.autoUpload || !syncConfig.token || !syncConfig.passphrase || !syncConfig.gistId) return;
-  syncAutoTimer = window.setTimeout(() => {
+  if (syncConfig.autoSync) {
+    if (!syncConfig.gistId && syncDialog.open) {
+      setSyncStatus('请先上传一次或填写 Gist 地址，自动双向同步才能开始。', 'info');
+    }
+    setupCloudAutoSync();
+    scheduleCloudAutoSync(600);
+  } else {
+    window.clearInterval(cloudPollTimer);
+    cloudPollTimer = null;
+    window.clearTimeout(syncAutoTimer);
     syncAutoTimer = null;
-    void runCloudAutoUpload();
-  }, 3500);
+  }
 }
 
-async function runCloudAutoUpload() {
-  if (autoUploadBusy || syncBusy) {
-    scheduleCloudAutoUpload();
+function shouldDeferMergedApply() {
+  if (pendingAi.size > 0) return true;
+  if (document.querySelector('dialog[open]')) return true;
+  const active = document.activeElement;
+  if (active?.id === 'composer-input') {
+    if ((drafts[selectedTripId] || '').trim() || imageDrafts.size > 0) return true;
+  }
+  return false;
+}
+
+function applyCloudMergedWorkspace(merged) {
+  const normalized = normalizeState(merged);
+  workspace = normalized;
+  if (!workspace.trips.some((trip) => trip.id === selectedTripId)) {
+    selectedTripId = workspace.activeTripId;
+    activeTab = 'plans';
+  } else {
+    workspace.activeTripId = selectedTripId;
+  }
+  for (const key of [...imageDrafts.keys()]) {
+    if (!workspace.trips.some((trip) => trip.id === key)) imageDrafts.delete(key);
+  }
+  clearAiUndo();
+  applyingCloudSync = true;
+  try {
+    persistState();
+  } finally {
+    applyingCloudSync = false;
+  }
+  render('preserve');
+}
+
+async function runCloudAutoSync() {
+  if (autoSyncBusy || syncBusy) {
+    scheduleCloudAutoSync();
     return;
   }
   if (pendingAi.size > 0) {
-    scheduleCloudAutoUpload();
+    scheduleCloudAutoSync(1500);
     return;
   }
   const config = syncConfig;
-  if (!config?.autoUpload || !config.token || !config.passphrase || !config.gistId) return;
-  autoUploadBusy = true;
+  if (!config?.autoSync || !config.token || !config.passphrase || !config.gistId) return;
+  autoSyncBusy = true;
   try {
-    const envelope = await encryptWorkspace(workspace, config.passphrase);
-    await updateSyncGist(config, config.gistId, envelope);
+    const { envelope } = await fetchSyncGist(config, config.gistId);
+    if (pendingAi.size > 0) {
+      scheduleCloudAutoSync(1500);
+      return;
+    }
+    const remote = normalizeState(await decryptWorkspace(envelope, config.passphrase));
+    const localBefore = normalizeState(workspace);
+    const merged = mergeWorkspaces(localBefore, remote);
+    if (!merged.trips.length) throw new Error('合并后没有行程，已暂停自动同步。');
+    const localString = JSON.stringify(localBefore);
+    const remoteString = JSON.stringify(remote);
+    const mergedString = JSON.stringify(merged);
+    if (mergedString !== localString) {
+      if (shouldDeferMergedApply()) {
+        scheduleCloudAutoSync(1800);
+        return;
+      }
+      applyCloudMergedWorkspace(merged);
+      showToast('已从云端合并最新行程。');
+    }
+    const mergedAfter = normalizeState(workspace);
+    if (JSON.stringify(mergedAfter) !== remoteString) {
+      const newEnvelope = await encryptWorkspace(mergedAfter, config.passphrase);
+      await updateSyncGist(config, config.gistId, newEnvelope);
+    }
     if (syncDialog.open && !syncBusy) {
-      setSyncStatus(`已自动上传当前行程到云端（${new Date().toLocaleTimeString('zh-CN', { hour12: false })}）。`, 'ok');
+      setSyncStatus(`自动双向同步完成（${new Date().toLocaleTimeString('zh-CN', { hour12: false })}）。`, 'ok');
     }
   } catch (error) {
     if (syncDialog.open && !syncBusy) {
-      setSyncStatus(`自动上传失败：${String(error?.message || error)}`, 'error');
+      setSyncStatus(`自动同步失败：${String(error?.message || error)}`, 'error');
     }
   } finally {
-    autoUploadBusy = false;
+    autoSyncBusy = false;
   }
 }
 
@@ -3461,6 +3578,13 @@ function wireStaticUi() {
     cancelSyncTask();
     pendingCloudWorkspace = null;
     syncConfirm.hidden = true;
+    if (syncConfig?.autoSync) scheduleCloudAutoSync(500);
+  });
+  window.addEventListener('focus', () => {
+    if (syncConfig?.autoSync) scheduleCloudAutoSync(500);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && syncConfig?.autoSync) scheduleCloudAutoSync(500);
   });
   renameTripDialog.addEventListener('close', () => { renameTripId = null; });
   deleteTripDialog.addEventListener('close', () => { deleteTripId = null; });
@@ -3672,6 +3796,8 @@ async function init() {
   }
 
   render('top');
+  setupCloudAutoSync();
+  if (syncConfig?.autoSync) scheduleCloudAutoSync(1000);
   const startupWarnings = [];
   if (restoreError) startupWarnings.push(`浏览器里的旧行程无法读取，已先载入内置示例：${String(restoreError?.message || restoreError)}`);
   if (aiRestoreError) startupWarnings.push('浏览器里的模型配置无法读取，请在「模型」中重新填写。');

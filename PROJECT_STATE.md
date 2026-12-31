@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：按独立审查报告修复已确认的数据一致性、条件核对、模型协议、求解性能和界面问题，并补可执行测试与 CI。
-- 当前交付状态：第一批数据安全修复已上线（功能提交 `e9f64fd`）；第二批求解器/条件核对、模型协议、自动同步和工具上下文修复已上线（功能提交 `5cfa9c3`）；第三批求解器搜索预算与界面/无障碍修复已在本地完成并验证，待提交发布。仍剩 relay 限流、上传新口令提示等中低优先项。真实 GitHub 设备码授权仍需用户回来完成。
+- 当前交付状态：第一批数据安全修复已上线（功能提交 `e9f64fd`）；第二批求解器/条件核对、模型协议、自动同步和工具上下文修复已上线（功能提交 `5cfa9c3`）；第三批求解器搜索预算与界面/无障碍修复已上线并核对线上资源（功能提交 `f780601`）。仍剩 relay 限流、上传新口令提示等中低优先项。真实 GitHub 设备码授权仍需用户回来完成。
 - 验收标准：跨天转场可解；条件核对不再把已确认反例报成通过；Claude/Gemini 多轮工具调用协议正确；自动同步在空白、删除和失败场景可见且不反复拉取；求解器达到工作量上限时不冻结数十秒且不误报不可行；表单错误、弹窗拖选、键盘焦点、朗读状态、长文本和对比度可用；测试可复跑。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、独立邮箱/密码账号、通用街道底图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
@@ -14,8 +14,8 @@
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
 - 审查报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-review-2026-12-31.md`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已发布 `50e899f`，包含前两批修复及验证状态。
-- 基准提交 / 当前功能提交：基线 `50e899f Record planner, model, and sync fix batch verification`；第三批（搜索预算与无障碍）待提交。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已包含第三批功能提交 `f780601`，此前有 `e9f64fd`、`5cfa9c3` 两批修复和相应验证提交。
+- 基准提交 / 当前功能提交：上一阶段验证状态 `50e899f Record planner, model, and sync fix batch verification`；第三批 `f780601 Bound solver search and improve form and dialog accessibility`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 确定性求解器和条件核对器；`assets/sync.js` Web Crypto + GitHub Gist；`relay/server.mjs` Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
 - 测试命令：`npm test`（Node 22，无第三方依赖，当前 42 项）；`.github/workflows/test.yml` 在 main 推送和拉取请求时运行。
@@ -30,14 +30,14 @@
   - 焦点与删除：切换或重命名对话后焦点留在对应侧栏项；删除确认默认聚焦「取消」，确认按钮和对话框均关联不可撤销说明。
   - 朗读与排版：朗读按钮在播放/结束/停止时更新“朗读/停止朗读”和 `aria-pressed`；超长方案名和步骤在卡片内换行；浅色警告标签改用更深文字；深色危险按钮改用深色文字，实测对比度 7.91:1。
   - 测试与独立回归：`npm test` 42 项通过；用独立 Playwright 浏览器在本地验证错误焦点、弹窗拖选/遮罩、删除焦点、切换/重命名焦点、朗读状态、60 字长名称和受限求解 UI。
-- 进行中：提交并发布第三批，核对 GitHub Pages、CI 和线上冒烟。
+- 进行中：第三批已提交、发布并核对线上资源；其余中低优先项尚未开始。
 - 下一步（1–3 个具体动作）：处理 P2-8 relay 限流/Host/上游超时、P2-9 上传新口令前的确认；检查 P2-10 配额失败提示；真实 iPhone/iOS 输入缩放仍未验证。
 
 ## 4. 改动范围
 
 - 修改文件（第三批）：`assets/app.js`、`assets/base.css`、`assets/planner.js`、`assets/site.css`、`index.html`、`README.md`、`PROJECT_STATE.md`。
 - 新增文件（第三批）：`tests/planner-search-budget.test.mjs`。
-- 未提交 / 未合并内容：第三批代码、测试、文档和资源版本 `20261231-1804`（app/base/site/icon 等）待提交。工作区仍有并行的 `assets/chat.css` toast 样式改动和 index 中对应的 `?v=20261231-1750` 引用，不属于本次审查修复；必须保留、不要回退。
+- 未提交 / 未合并内容：第三批代码、测试、文档和资源版本 `20261231-1804`（app/base/site/icon 等）已提交并同步到 `gh-pages`；当前只有本交接状态文件的线上核对更新待提交。工作区仍有并行的 `assets/chat.css` toast 样式改动和 index 中对应的 `?v=20261231-1750` 引用，不属于本次审查修复；必须保留、不要回退。
 - 其他未完成改动：Railway VM 上的 `/app/server.mjs` 已更新并重启，包含 GitHub 设备码代理；`projects/travel-planner-relay` 已同步源码。
 
 ## 5. 验证证据
@@ -56,9 +56,9 @@
 | 界面/无障碍 | 独立 Chromium 自动化 | 通过 | 空格标题提交后焦点回到名称输入并标 `aria-invalid`、空输入后清除；拖选滑出编辑弹窗仍打开、真实遮罩点击关闭；删除默认焦点「取消」并关联说明；切换/重命名后焦点在侧栏对应项；朗读按钮文本与 `aria-pressed` 开始/结束/停止切换；60 字连续名称在 360 px 换行；深色危险按钮对比度 7.91:1 |
 | 多标签/断点 | 第一批浏览器复测 | 通过 | 第二标签保存前合并外部新行程；跨 900px 断点重渲染，main 不 inert、输入框可聚焦 |
 | 跨引擎冒烟 | `web-smoke http://127.0.0.1:8787/?v=round3-1804 --browsers=chrome,webkit --views=desktop,mobile` | 通过 | 四个组合 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
-| 线上资源 | 第三批提交后核对 | 未验证 | 待提交并推送 `gh-pages` 后检查 `v=20261231-1804` 与哈希；前两批线上资源已核对 |
-| GitHub Actions | 第三批提交后核对 | 未验证 | 待推送后检查 42 项测试在两次 test 工作流上通过；前两批均成功 |
-| 线上冒烟 | 第三批提交后运行 | 未验证 | 待发布后运行 Chrome/WebKit 冒烟 |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 索引含 4 处 `v=20261231-1804`（app/icon/base/site）和 1 处 `chat.css v=20261231-1734`；提交版 `HEAD:index.html` 与线上一致；`app.js`、`planner.js`、`base.css`、`site.css` 线上哈希与本地一致 |
+| GitHub Actions | `gh run list --commit f780601 --workflow=test.yml` | 通过 | 两次 test 工作流均 `completed/success`（52945160036、52945169228）；前两批也成功 |
+| 线上冒烟 | `web-smoke https://zhangxw374.github.io/travel-tool-notes/?v=round3-live-1804 --browsers=chrome,webkit --views=desktop,mobile` | 通过 | 四个组合均 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
 

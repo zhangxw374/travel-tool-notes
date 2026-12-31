@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：解决新建旅行条件的后续限制：多日路线按天计算并展示真实日期，同时支持手动编辑已保存条件和 AI 的 `update_trip` 更新 `planning`。
-- 当前交付状态：条件编辑表单、AI 条件更新和求解器多日日期/星期检查已完成本地验证，当前改动待提交和发布。此前已上线的 25 个表单字段、条件上下文、自动双向同步、地图视图、GitHub OAuth 登录和空行程 AI 操作入口保持不变。真实 GitHub 设备码授权仍需用户回来完成。
+- 当前交付状态：条件编辑表单、AI 条件更新和求解器多日日期/星期检查已完成本地验证并上线。此前已上线的 25 个表单字段、条件上下文、自动双向同步、地图视图、GitHub OAuth 登录和空行程 AI 操作入口保持不变。真实 GitHub 设备码授权仍需用户回来完成。
 - 验收标准：多日路线的行程卡片按第 1…N 天显示日期；本地求解器按每天的日期检查 `closedWeekdays`；条件可由顶部「编辑条件」修改，保存后摘要、日期范围、约束和重新求解标记更新且保留路线与对话；AI `update_trip` 能更新 `planning`；天数与模型阶段不一致时给出具体缺日并保留旧方案。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、Supabase 独立账号、通用街道底图地图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
@@ -13,8 +13,8 @@
 ## 2. 项目与基线
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 包含自动同步 `31f35f3`、地图/链接 `a483a2e`、GitHub 登录 `39a8fc4`、空白行程入口 `79fb7fb`、简化空状态 `7fca771`、条件表单 `6b92f93` 及其后的交接文档提交；最终提交以 `git log -1` 为准。
-- 基准提交 / 当前功能提交：上一阶段 `6b92f93 Expand new trip planning conditions and AI context`；本轮多日日期与条件编辑待提交。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 包含自动同步 `31f35f3`、地图/链接 `a483a2e`、GitHub 登录 `39a8fc4`、空白行程入口 `79fb7fb`、简化空状态 `7fca771`、条件表单 `6b92f93`、多日日期与条件编辑 `530e097` 及其后的交接文档提交；最终提交以 `git log -1` 为准。
+- 基准提交 / 当前功能提交：上一阶段 `6b92f93 Expand new trip planning conditions and AI context`；本轮多日日期与条件编辑 `530e097 Support multi-day dates and editing trip conditions`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 为确定性求解器；`assets/sync.js` 使用 Web Crypto 与 GitHub Gist API；`relay/server.mjs` 为 Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
 - 安装 / 测试 / 构建 / Lint 命令：无构建步骤；`node --check assets/app.js assets/planner.js assets/models.js assets/sync.js relay/server.mjs`；浏览器 QA 使用 Playwright MCP；临时 Node 脚本测试求解器、合并、加密、Gist 客户端。
@@ -25,14 +25,14 @@
 
 - 方案：`routeModel.stages[].day` 表示第几天（1 起始）；求解器以 `trip.date + (day-1)` 得到每个阶段日期和星期，用该星期检查开放窗口，并在结果的每个行程事件上附加 `day`、`date`。同一天允许重复 `day` 的多个阶段，旧模型未写 `day` 时按第 1 天处理。手动和 AI 编辑共用 `normalizePlanning`、`planningToConstraints` 和 `mergePlanningConstraints`；编辑后保留路线与对话，只标记 `replanRequested`。
 - 已完成：带缓存版本的 solver 导入、日期工具、多日 stage/transfer/event `day` 校验和日期标注、按天分组行程 UI、顶部日期范围与「编辑条件」入口、复用新建对话框的编辑模式、`update_trip` 条件字段 schema 和执行逻辑、旧行程兼容、脚本/浏览器/模拟模型测试、README 更新。
-- 进行中：提交并发布本轮多日日期与条件编辑，核对线上资源。
-- 下一步（1–3 个具体动作）：发布后用户刷新页面，在「行程」中查看多日日期；点击顶部「编辑条件」修改条件并重新求解，或让 AI 用 `update_trip` 更新条件；后续真实 AI 服务商需按新规范为多日阶段标注 `day`。
+- 进行中：无。本轮已提交、发布并核对线上资源。
+- 下一步（1–3 个具体动作）：用户刷新页面，在「行程」中查看多日日期；点击顶部「编辑条件」修改条件并重新求解，或让 AI 用 `update_trip` 更新条件；后续真实 AI 服务商需按新规范为多日阶段标注 `day`。
 
 ## 4. 改动范围
 
 - 修改文件：`assets/app.js`、`assets/planner.js`、`assets/base.css`、`assets/chat.css`、`index.html`、`README.md`、`PROJECT_STATE.md`（本轮多日日期与条件编辑）。
 - 新增文件：无。
-- 未提交 / 未合并内容：本轮功能代码、文档和交接状态待提交。
+- 未提交 / 未合并内容：功能代码已提交并同步到 `gh-pages`；当前只有本交接状态文件的发布核对更新待提交。
 - 其他未完成改动：Railway VM 上的 `/app/server.mjs` 已更新并重启，包含 GitHub 设备码代理；`projects/travel-planner-relay` 已同步源码。
 
 ## 5. 验证证据
@@ -57,7 +57,7 @@
 | 天数与模型覆盖校验 | Playwright 将已有三日模型的条件改为四天后重新求解 | 通过 | 返回「缺少第 4 天」并提示为阶段设置 `day`，`replanRequested` 保持 true，旧 3 天行程和方案未被覆盖 |
 | AI `update_trip` 更新条件 | Playwright 配置本地模拟模型，截获工具调用与请求 JSON | 通过 | 工具 schema 含 28 个字段；模拟模型传 `days:3`、预算、必去、偏好、儿童和饮食后，`planning`、约束和摘要更新，`needsSolve=true`，路线模型保留；`update_trip` 后重新求解三日模型成功。旧澳门行程由 AI 加条件时原约束保留、同 id 约束重编号、旧摘要保留 |
 | 缓存版本 | 修改 planner 模块后在旧浏览器缓存上加载 | 通过 | 曾出现旧 planner 缺少导出；已给 `app.js` 导入的 `planner.js` 加版本查询参数并更新资源版本，重载后控制台无错误 |
-| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 未验证 | 待本轮提交后核对 `20261231-1450` 资源版本与本地哈希 |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | `index.html`、`app.js`、`planner.js`、`base.css`、`chat.css`、`site.css` 的线上哈希均与本地一致；索引有 5 处 `v=20261231-1450`；应用/求解器/样式标记均已出现 |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
 

@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1625';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1644';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1625';
+} from './models.js?v=20261231-1644';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,7 +24,7 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1625';
+} from './sync.js?v=20261231-1644';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -593,12 +593,12 @@ function startNewConversation() {
       sidebarOpen = false;
       render('preserve');
     }
-    app.querySelector('#composer-input')?.focus();
+    app.querySelector('#new-trip-title-input')?.focus();
     return;
   }
   ensureFreshConversation();
   render('top');
-  app.querySelector('#composer-input')?.focus();
+  app.querySelector('#new-trip-title-input')?.focus();
 }
 
 function withoutFreshConversations(state) {
@@ -1207,15 +1207,15 @@ function renderPlanStartActions() {
   return `<div class="tp-empty-actions">${aiAction}</div>`;
 }
 
-function renderFreshConversationActions() {
+function renderBlankConversationActions() {
   const ai = aiDisplayInfo();
   const toolsEnabled = aiConfig?.toolsEnabled !== false;
   const modelAction = !ai.ready
-    ? '<button type="button" class="web-btn" data-action="model-settings">配置 AI 模型</button>'
+    ? '<div class="tp-empty-actions"><button type="button" class="web-btn" data-action="model-settings">配置 AI 模型</button></div>'
     : !toolsEnabled
-      ? '<button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button>'
+      ? '<div class="tp-empty-actions"><button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button></div>'
       : '';
-  return `<div class="tp-empty-actions"><button type="button" class="web-btn web-btn-primary" data-action="edit-trip">填写旅行条件</button>${modelAction}</div>`;
+  return modelAction;
 }
 
 function renderPlanningAudit(trip) {
@@ -1676,7 +1676,7 @@ function artifactPanel(trip, macau) {
 }
 
 function initialIntro(trip, hasPlans) {
-  if (isBlankTripData(trip)) return '这是新对话。直接告诉我目的地、出发日期和同行情况，或者先填写旅行条件。';
+  if (isBlankTripData(trip)) return '这是新对话。直接告诉我目的地、出发日期和同行情况，也可以填写下方的旅行条件。';
   if (!trip.routeModel && !hasPlans) {
     return '这趟旅行目前只有基本条件，还没有可计算的路线模型。点击下方按钮，让 AI 根据当前条件生成路线模型并求解。';
   }
@@ -3045,7 +3045,7 @@ function render(scrollMode = 'preserve') {
     message?.role !== 'user' ? index : found
   ), -1);
   const artifactHtml = hasArtifact ? renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) : '';
-  const fresh = isFreshConversation(trip);
+  const inlineTripForm = isBlankTripData(trip);
   const mainInert = isNarrow() && sidebarOpen ? ' inert' : '';
   const aiDisplay = aiDisplayInfo();
   const pendingEntry = pendingAi.get(trip.id);
@@ -3063,7 +3063,7 @@ function render(scrollMode = 'preserve') {
   <div class="chat-avatar" aria-hidden="true">${COMPASS_MARK}</div>
   <div class="chat-assistant-body">
     <p class="chat-text">${esc(intro)}</p>
-    ${!hasArtifact ? (fresh ? renderFreshConversationActions() : renderPlanStartActions()) : ''}
+    ${!hasArtifact ? (inlineTripForm ? renderBlankConversationActions() : renderPlanStartActions()) : ''}
     ${lastAssistantIndex < 0 ? artifactHtml : ''}
   </div>
 </article>`;
@@ -3079,7 +3079,16 @@ function render(scrollMode = 'preserve') {
 </div>` : '';
 
   const draft = drafts[trip.id] || '';
-  const destinationMeta = isBlankTripData(trip) ? '' : [trip.destination, tripDateDisplay(trip)].filter(Boolean).join(' · ');
+  const destinationMeta = inlineTripForm ? '' : [trip.destination, tripDateDisplay(trip)].filter(Boolean).join(' · ');
+  const inlinePlanner = inlineTripForm ? `
+<section class="chat-inline-planner" aria-labelledby="inline-trip-form-title">
+  <div class="chat-inline-planner-head">
+    <div class="sheet-kicker">NEW TRIP</div>
+    <h2 id="inline-trip-form-title" class="sheet-title">填写旅行条件</h2>
+    <p class="sheet-intro">填写你能确定的条件；不确定的可以留空，让 AI 在对话里追问或查证。保存后会创建这趟行程，不会复制或继承其他行程的日期、同行者、证据和路线。</p>
+  </div>
+  <div id="inline-trip-form-host"></div>
+</section>` : '';
   const storageLabel = storageOK ? '本机保存' : '仅本次会话';
 
   app.innerHTML = `
@@ -3117,10 +3126,10 @@ function render(scrollMode = 'preserve') {
       <button type="button" class="chat-icon-button" data-action="toggle-sidebar" aria-label="${sidebarOpen ? '收起对话列表' : '打开对话列表'}" aria-expanded="${sidebarOpen}" aria-controls="sidebar-list" title="对话列表">${PANEL_ICON}</button>
       <div class="chat-topbar-title">
         <h1>${esc(trip.title)}</h1>
-        <div class="chat-topbar-sub">
+        ${inlineTripForm ? '' : `<div class="chat-topbar-sub">
           ${destinationMeta ? `<div class="chat-topbar-meta">${esc(destinationMeta)}</div>` : ''}
           <button type="button" class="chat-topbar-edit" data-action="edit-trip" title="编辑行程名称、日期和规划条件"${pending ? ' disabled' : ''}>${EDIT_ICON}<span>编辑条件</span></button>
-        </div>
+        </div>`}
       </div>
       <span class="chat-topbar-mode" title="路线求解在本机浏览器运行">本地求解器</span>
     </header>
@@ -3130,6 +3139,7 @@ function render(scrollMode = 'preserve') {
         ${userInitial}
         ${initialAssistant}
         ${renderStoredChat(trip, artifactHtml, lastAssistantIndex)}
+        ${inlinePlanner}
         ${pending ? renderTypingRow(pendingEntry) : ''}
       </div>
     </div>
@@ -3172,6 +3182,7 @@ function render(scrollMode = 'preserve') {
   </main>
 </div>`;
 
+  syncInlineTripForm(trip);
   app.dataset.tripId = trip.id;
   document.title = `${trip.title} · 行旅 · 工具手记`;
 
@@ -3431,10 +3442,13 @@ function handleInstruction(trip, text) {
   }
 
   if (/^(编辑条件|修改条件|编辑旅行条件|修改旅行条件|修改行程条件)$/.test(cleaned)) {
+    if (isBlankTripData(trip)) {
+      return { reply: '旅行条件表单已显示在当前对话里，直接填写即可。', scroll: 'latest', open: 'inline-form' };
+    }
     return { reply: '已打开条件编辑表单。修改后保存，现有路线模型和对话会保留；路线条件变化后需要重新求解。', scroll: 'latest', open: 'edit' };
   }
   if (/^(新建旅行|新建一趟旅行|新建一趟|新建对话|newtrip|new)$/.test(cleaned)) {
-    return { reply: '已新建一个空白「新对话」。可直接描述需求，或点「填写旅行条件」打开条件表单。', scroll: 'latest', open: 'new' };
+    return { reply: '已新建一个空白「新对话」。可以直接描述需求，或在下方填写旅行条件。', scroll: 'latest', open: 'new' };
   }
   if (/^(导入|import)$/.test(cleaned)) {
     return { reply: '已打开导入对话框。可以粘贴完整的行程文件、单趟 Trip 或 routeModel JSON。', scroll: 'latest', open: 'import' };
@@ -3446,27 +3460,8 @@ function handleInstruction(trip, text) {
   return null;
 }
 
-function openNewTripDialog() {
-  editingTripId = null;
-  newTripForm.reset();
-  newTripError.textContent = '';
-  newTripKicker.textContent = 'NEW TRIP';
-  newTripTitle.textContent = '新建一趟旅行';
-  newTripIntro.textContent = '填写你能确定的条件；不确定的可以留空，让 AI 在对话里追问或查证。这里只建立行程档案，不会复制或继承其他行程的日期、同行者、证据和路线。';
-  newTripSubmit.textContent = '创建空白行程';
-  newTripDialog.showModal();
-  newTripDialog.scrollTop = 0;
-  newTripForm.querySelector('#new-trip-title-input')?.focus();
-}
-
-function openEditTripDialog(trip) {
-  if (!trip) return;
-  if (pendingAi.has(trip.id)) {
-    showToast('AI 正在生成回复，请先停止或等待完成后再编辑条件。', 'error');
-    return;
-  }
+function prepareNewTripForm(trip) {
   const creating = isBlankTripData(trip);
-  editingTripId = trip.id;
   newTripForm.reset();
   newTripError.textContent = '';
   const planning = planningForEditor(trip);
@@ -3484,6 +3479,40 @@ function openEditTripDialog(trip) {
     ? '填写你能确定的条件；不确定的可以留空，让 AI 在对话里追问或查证。保存后会创建这趟行程，不会复制或继承其他行程的日期、同行者、证据和路线。'
     : '修改行程名称、日期和已保存的规划条件。保存后保留现有路线模型、方案、证据和对话；路线条件、目的地或日期变化后需要重新求解。';
   newTripSubmit.textContent = creating ? '创建行程' : '保存条件';
+  return creating;
+}
+
+function restoreNewTripFormToDialog() {
+  const inner = newTripDialog.querySelector('.sheet-inner');
+  if (inner && newTripForm.parentElement !== inner) inner.appendChild(newTripForm);
+  newTripForm.classList.remove('is-inline');
+}
+
+function syncInlineTripForm(trip) {
+  if (!isBlankTripData(trip)) {
+    restoreNewTripFormToDialog();
+    return;
+  }
+  const host = app.querySelector('#inline-trip-form-host');
+  if (!host) return;
+  if (newTripForm.parentElement !== host) host.appendChild(newTripForm);
+  newTripForm.classList.add('is-inline');
+  if (newTripForm.dataset.inlineTripId !== trip.id) {
+    prepareNewTripForm(trip);
+    newTripForm.dataset.inlineTripId = trip.id;
+  }
+}
+
+function openEditTripDialog(trip) {
+  if (!trip) return;
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再编辑条件。', 'error');
+    return;
+  }
+  editingTripId = trip.id;
+  restoreNewTripFormToDialog();
+  delete newTripForm.dataset.inlineTripId;
+  const creating = prepareNewTripForm(trip);
   if (isNarrow() && sidebarOpen) {
     sidebarOpen = false;
     render('preserve');
@@ -3610,6 +3639,7 @@ function sendChatMessage(overrideText) {
     const saved = persistState();
     render(outcome.scroll || 'latest');
     if (outcome.open === 'new') startNewConversation();
+    else if (outcome.open === 'inline-form') app.querySelector('#new-trip-title-input')?.focus();
     else if (outcome.open === 'edit') openEditTripDialog(trip);
     else if (outcome.open === 'import') openImportDialog();
     else if (outcome.open === 'model') openModelDialog();
@@ -3802,18 +3832,20 @@ async function handleNewTripSubmit(event) {
   newTripError.textContent = '';
   try {
     const formData = new FormData(newTripForm);
-    if (editingTripId) {
-      const trip = workspace.trips.find((item) => item.id === editingTripId);
+    const targetTripId = newTripForm.dataset.inlineTripId || editingTripId;
+    if (targetTripId) {
+      const trip = workspace.trips.find((item) => item.id === targetTripId);
       if (!trip) throw new Error('没有找到要编辑的行程。');
       const creating = isBlankTripData(trip);
       const outcome = updateTripFromForm(trip, formData);
       if (!outcome.changed.length) {
-        newTripDialog.close();
+        if (newTripDialog.open) newTripDialog.close();
         showToast('没有改动。');
         return;
       }
       clearAiUndo();
-      newTripDialog.close();
+      if (newTripDialog.open) newTripDialog.close();
+      delete newTripForm.dataset.inlineTripId;
       const saved = persistState();
       render(creating ? 'top' : 'preserve');
       app.querySelector('#composer-input')?.focus();

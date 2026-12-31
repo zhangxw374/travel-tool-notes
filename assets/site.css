@@ -273,6 +273,14 @@ dialog.sheet::backdrop {
   #new-trip-form .web-form-grid.is-three {
     grid-template-columns: 1fr;
   }
+
+  .chat-inline-planner {
+    padding: 14px;
+  }
+
+  .chat-inline-planner #new-trip-form .sheet-actions .web-btn-primary {
+    width: 100%;
+  }
 }
 
 .web-form-error {

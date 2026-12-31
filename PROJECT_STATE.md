@@ -13,7 +13,7 @@
 ## 2. 项目与基线
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 当前指向 `f74ee55`（功能提交）。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 包含功能提交 `f74ee55` 及其后的交接文档/中转注释提交；最终提交以 `git log -1` 为准。
 - 基准提交 / 当前提交：上一阶段 `820cbf1`；当前功能提交 `f74ee55 Add AI undo, weather and route tools, encrypted sync, and image/voice input`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 为确定性求解器；`assets/sync.js` 使用 Web Crypto 与 GitHub Gist API；`relay/server.mjs` 为 Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。

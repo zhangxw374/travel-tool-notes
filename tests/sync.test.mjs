@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  MAX_GIST_CONTENT_BYTES,
+  createSyncGist,
+  decryptWorkspace,
+  encryptWorkspace,
+  fetchSyncGist,
+  mergeWorkspaces,
+} from '../assets/sync.js';
+
+const trip = (id, title, updatedAt, extra = {}) => ({
+  id,
+  title,
+  date: '2027-01-01',
+  updatedAt,
+  chat: [],
+  ...extra,
+});
+
+test('workspace merge keeps trips that exist on only one side', () => {
+  const local = {
+    schemaVersion: 1,
+    activeTripId: 'local',
+    trips: [trip('local', '本机行程', '2027-01-01T10:00:00.000Z')],
+    deletedTrips: [],
+  };
+  const remote = {
+    schemaVersion: 1,
+    activeTripId: 'remote',
+    trips: [trip('remote', '云端行程', '2027-01-01T10:01:00.000Z')],
+    deletedTrips: [],
+  };
+  const merged = mergeWorkspaces(local, remote);
+  assert.deepEqual(merged.trips.map((item) => item.id), ['local', 'remote']);
+});
+
+test('workspace merge uses the newer non-chat fields and unions chat by id', () => {
+  const local = trip('same', '旧标题', '2027-01-01T10:00:00.000Z', {
+    chat: [{ id: 'a', role: 'user', text: '本机消息', time: '2027-01-01T09:59:00.000Z' }],
+  });
+  const remote = trip('same', '新标题', '2027-01-01T10:01:00.000Z', {
+    chat: [{ id: 'b', role: 'assistant', text: '云端消息', time: '2027-01-01T10:00:00.000Z' }],
+  });
+  const merged = mergeWorkspaces(
+    { schemaVersion: 1, activeTripId: 'same', trips: [local], deletedTrips: [] },
+    { schemaVersion: 1, activeTripId: 'same', trips: [remote], deletedTrips: [] },
+  );
+  assert.equal(merged.trips.length, 1);
+  assert.equal(merged.trips[0].title, '新标题');
+  assert.deepEqual(merged.trips[0].chat.map((message) => message.id), ['a', 'b']);
+});
+
+test('sync encryption round-trips and rejects a wrong passphrase', async () => {
+  const workspace = {
+    schemaVersion: 1,
+    activeTripId: 'trip-a',
+    trips: [trip('trip-a', '加密测试', '2027-01-01T10:00:00.000Z')],
+    deletedTrips: [],
+  };
+  const envelope = await encryptWorkspace(workspace, 'correct-passphrase');
+  assert.deepEqual(await decryptWorkspace(envelope, 'correct-passphrase'), workspace);
+  await assert.rejects(() => decryptWorkspace(envelope, 'wrong-passphrase'));
+});
+
+test('truncated Gist responses are completed from raw_url', async () => {
+  const config = { token: 'mock-token' };
+  const envelope = { app: 'travel-tool-notes', version: 1, ciphertext: 'large' };
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (calls.length === 1) {
+      return new Response(JSON.stringify({
+        id: 'gist-large',
+        files: {
+          'travel-tool-notes.sync.json': {
+            truncated: true,
+            content: '{"incomplete":',
+            raw_url: 'https://gist.githubusercontent.com/example/gist-large/raw/file.json',
+          },
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify(envelope), { status: 200, headers: { 'content-type': 'text/plain' } });
+  };
+  try {
+    const result = await fetchSyncGist(config, 'gist-large');
+    assert.deepEqual(result.envelope, envelope);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].url, 'https://gist.githubusercontent.com/example/gist-large/raw/file.json');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('oversized Gist backups are rejected before upload', async () => {
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => {
+    called = true;
+    throw new Error('fetch should not be called');
+  };
+  try {
+    const envelope = { app: 'travel-tool-notes', version: 1, ciphertext: 'x'.repeat(MAX_GIST_CONTENT_BYTES) };
+    await assert.rejects(() => createSyncGist({ token: 'mock-token' }, envelope), /超过单个 Gist 文件约 10 MB/);
+    assert.equal(called, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

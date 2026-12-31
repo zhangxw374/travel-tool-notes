@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1644';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1734';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1644';
+} from './models.js?v=20261231-1734';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,10 +24,12 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1644';
+} from './sync.js?v=20261231-1734';
+import { createTripId } from './ids.js?v=20261231-1734';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
+const RECOVERY_KEY = 'travel-tool-notes.recovery.v1';
 const DEFAULT_REPO = 'https://github.com/zhangxw374/travel-tool-notes';
 const configText = document.getElementById('web-config')?.textContent || '{}';
 const config = (() => {
@@ -174,13 +176,17 @@ let workspace = null;
 let selectedTripId = null;
 let activeTab = 'plans';
 let sidebarQuery = '';
-let sidebarOpen = typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 901px)').matches : true;
+const narrowLayoutQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 900px)') : null;
+let sidebarOpen = narrowLayoutQuery ? !narrowLayoutQuery.matches : true;
 let drafts = {};
 let toastTimer = null;
 let storageOK = probeStorage();
 let aiConfig = null;
 let modelDialogTask = null;
 let aiUndo = null;
+let recoveryPayload = null;
+let recoverySummary = '';
+let lastStoredState = null;
 let syncConfig = null;
 let syncBusy = false;
 let syncAbort = null;
@@ -270,7 +276,12 @@ function isMacauTrip(trip) {
 }
 
 function isNarrow() {
-  return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 900px)').matches;
+  return Boolean(narrowLayoutQuery?.matches);
+}
+
+function handleNarrowLayoutChange(event) {
+  sidebarOpen = !event.matches;
+  if (workspace) render('preserve');
 }
 
 const COMPASS_MARK = `
@@ -530,12 +541,7 @@ function removeFreshPlaceholders(exceptId = null) {
 
 function createFreshConversationTrip() {
   const date = localDateText();
-  let id = `new-chat-${date}`;
-  let suffix = 2;
-  while (workspace?.trips?.some((trip) => trip.id === id)) {
-    id = `new-chat-${date}-${suffix}`;
-    suffix += 1;
-  }
+  const id = createTripId('new-chat');
   return normalizeTrip({
     id,
     placeholder: true,
@@ -601,6 +607,27 @@ function startNewConversation() {
   app.querySelector('#new-trip-title-input')?.focus();
 }
 
+function reassignTripId(trip, nextId) {
+  if (!workspace || !trip) return trip?.id || '';
+  const oldId = trip.id;
+  let id = nextId;
+  while (!id || id === oldId || workspace.trips.some((item) => item !== trip && item.id === id)) {
+    id = createTripId('trip');
+  }
+  trip.id = id;
+  if (workspace.activeTripId === oldId) workspace.activeTripId = id;
+  if (selectedTripId === oldId) selectedTripId = id;
+  if (Object.prototype.hasOwnProperty.call(drafts, oldId)) {
+    drafts[id] = drafts[oldId];
+    delete drafts[oldId];
+  }
+  if (imageDrafts.has(oldId)) {
+    imageDrafts.set(id, imageDrafts.get(oldId));
+    imageDrafts.delete(oldId);
+  }
+  return id;
+}
+
 function withoutFreshConversations(state) {
   if (!state || !Array.isArray(state.trips)) return null;
   const trips = state.trips.filter((trip) => !isFreshConversation(trip));
@@ -614,6 +641,36 @@ function withoutFreshConversations(state) {
     trips,
     deletedTrips: Array.isArray(state.deletedTrips) ? state.deletedTrips : [],
   };
+}
+
+function mergeWithExternalWorkspace(storedRaw) {
+  let external;
+  try {
+    external = normalizeState(JSON.parse(storedRaw));
+  } catch {
+    return false;
+  }
+  const localFresh = workspace.trips.find(isFreshConversation) || null;
+  const freshWasActive = Boolean(localFresh && selectedTripId === localFresh.id);
+  const empty = { schemaVersion: 1, activeTripId: '', trips: [], deletedTrips: [] };
+  const localBase = withoutFreshConversations(workspace) || empty;
+  const externalBase = withoutFreshConversations(external) || empty;
+  const merged = mergeWorkspaces(localBase, externalBase);
+  if (localFresh) merged.trips.push(localFresh);
+  const previousSelection = selectedTripId;
+  workspace = merged;
+  if (freshWasActive) {
+    selectedTripId = localFresh.id;
+    workspace.activeTripId = localFresh.id;
+  } else if (!workspace.trips.some((trip) => trip.id === previousSelection)) {
+    selectedTripId = workspace.activeTripId;
+    if (!workspace.trips.some((trip) => trip.id === selectedTripId)) selectedTripId = workspace.trips[0]?.id || null;
+    workspace.activeTripId = selectedTripId || '';
+    activeTab = 'plans';
+  } else {
+    workspace.activeTripId = previousSelection;
+  }
+  return true;
 }
 
 function currentPlanningConfirmationKeys(trip) {
@@ -836,6 +893,93 @@ function normalizeState(raw) {
   return { schemaVersion: 1, activeTripId, trips, deletedTrips };
 }
 
+function recoverWorkspaceState(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.trips)) {
+    return { state: null, invalidTrips: 0, duplicateIds: [] };
+  }
+  const trips = [];
+  const ids = new Set();
+  const duplicateIds = [];
+  let invalidTrips = 0;
+  for (const item of raw.trips) {
+    let trip;
+    try {
+      trip = normalizeTrip(item);
+    } catch {
+      invalidTrips += 1;
+      continue;
+    }
+    if (ids.has(trip.id)) {
+      const oldId = trip.id;
+      let id = createTripId(trip.placeholder === true ? 'new-chat' : 'trip');
+      while (ids.has(id)) id = createTripId(trip.placeholder === true ? 'new-chat' : 'trip');
+      trip = { ...trip, id };
+      duplicateIds.push({ oldId, id });
+    }
+    ids.add(trip.id);
+    trips.push(trip);
+  }
+  if (!trips.length) return { state: null, invalidTrips, duplicateIds };
+  const deletedTrips = [];
+  if (Array.isArray(raw.deletedTrips)) {
+    const seenDeleted = new Set();
+    for (const item of raw.deletedTrips) {
+      if (!item || typeof item !== 'object' || typeof item.id !== 'string' || seenDeleted.has(item.id)) continue;
+      const deletedAt = typeof item.deletedAt === 'string' && Number.isFinite(Date.parse(item.deletedAt))
+        ? item.deletedAt
+        : null;
+      if (!deletedAt) continue;
+      seenDeleted.add(item.id);
+      deletedTrips.push({ id: item.id, deletedAt });
+    }
+  }
+  const activeTripId = typeof raw.activeTripId === 'string' && ids.has(raw.activeTripId)
+    ? raw.activeTripId
+    : trips[0].id;
+  return {
+    state: { schemaVersion: 1, activeTripId, trips, deletedTrips },
+    invalidTrips,
+    duplicateIds,
+  };
+}
+
+function keepRecoveryBackup(raw, summary) {
+  recoveryPayload = raw;
+  recoverySummary = summary;
+  try {
+    window.localStorage.setItem(RECOVERY_KEY, raw);
+  } catch {
+    /* The in-memory payload is still available for download this session. */
+  }
+}
+
+function downloadRecoveryBackup() {
+  if (!recoveryPayload) return;
+  const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+  const filename = `travel-tool-notes-recovery-${stamp}.json`;
+  const blob = new Blob([recoveryPayload], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`已下载原始数据备份：${filename}`);
+}
+
+function dismissRecoveryBackup() {
+  recoveryPayload = null;
+  recoverySummary = '';
+  try {
+    window.localStorage.removeItem(RECOVERY_KEY);
+  } catch {
+    /* Nothing else to clear when storage is unavailable. */
+  }
+  render('preserve');
+}
+
 function addTripTombstone(tripId) {
   if (!tripId) return;
   if (!Array.isArray(workspace.deletedTrips)) workspace.deletedTrips = [];
@@ -860,7 +1004,13 @@ function touchTrip(trip) {
 function persistState() {
   if (!storageOK) return false;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
+    const storedRaw = window.localStorage.getItem(STORAGE_KEY);
+    if (storedRaw && storedRaw !== lastStoredState && !applyingCloudSync) {
+      mergeWithExternalWorkspace(storedRaw);
+    }
+    const serialized = JSON.stringify(workspace);
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    lastStoredState = serialized;
     if (!cloudPollTimer && syncConfig?.autoSync) setupCloudAutoSync();
     if (!applyingCloudSync) scheduleCloudAutoSync();
     return true;
@@ -914,12 +1064,15 @@ function persistAiUndo() {
   }
 }
 
-function setAiUndo(snapshot, tripId) {
-  if (!snapshot || !tripId) return;
+function setAiUndo(snapshot, originalTripId, targetTripId, createdTripId = null) {
+  if (!snapshot || !originalTripId || !targetTripId) return;
   aiUndo = {
+    version: 2,
     id: `undo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-    snapshot,
-    tripId,
+    originalTrip: snapshot,
+    originalTripId,
+    tripId: targetTripId,
+    createdTripId,
     createdAt: new Date().toISOString(),
   };
   persistAiUndo();
@@ -932,22 +1085,46 @@ function clearAiUndo() {
 }
 
 function aiUndoAvailableFor(tripId) {
-  return Boolean(aiUndo && aiUndo.tripId === tripId && aiUndo.snapshot);
+  return Boolean(aiUndo?.version === 2 && aiUndo.tripId === tripId && aiUndo.originalTrip);
 }
 
 function restoreAiUndo() {
   if (!aiUndo) return;
-  let restored;
+  const undo = aiUndo;
+  let original;
   try {
-    restored = normalizeState(JSON.parse(aiUndo.snapshot));
+    original = normalizeTrip(JSON.parse(undo.originalTrip));
+    if (original.id !== undo.originalTripId) throw new Error('撤销快照的行程编号不一致。');
   } catch (error) {
     clearAiUndo();
     showToast(`无法撤销：备份数据无法读取（${String(error?.message || error)}）。`, 'error');
     return;
   }
-  workspace = restored;
-  imageDrafts.clear();
-  selectedTripId = workspace.activeTripId;
+
+  if (undo.createdTripId) {
+    const createdIndex = workspace.trips.findIndex((trip) => trip.id === undo.createdTripId);
+    if (createdIndex >= 0) {
+      workspace.trips.splice(createdIndex, 1);
+      addTripTombstone(undo.createdTripId);
+    }
+    delete drafts[undo.createdTripId];
+    imageDrafts.delete(undo.createdTripId);
+    clearTripTombstone(original.id);
+    const originalIndex = workspace.trips.findIndex((trip) => trip.id === original.id);
+    if (originalIndex >= 0) workspace.trips[originalIndex] = original;
+    else workspace.trips.push(original);
+  } else {
+    const index = workspace.trips.findIndex((trip) => trip.id === undo.tripId);
+    if (index < 0) {
+      clearAiUndo();
+      showToast('无法撤销：这趟行程已经被删除。', 'error');
+      return;
+    }
+    workspace.trips[index] = original;
+  }
+
+  selectedTripId = original.id;
+  workspace.activeTripId = original.id;
   activeTab = 'plans';
   sidebarQuery = '';
   if (isNarrow()) sidebarOpen = false;
@@ -2536,29 +2713,30 @@ async function executeAiTool(name, args, entry) {
     } else if (name === 'update_trip') {
       if (!trip) result = fail('当前没有行程。');
       else {
+        const draft = normalizeTrip(JSON.parse(JSON.stringify(trip)));
         const changed = [];
         let needsSolve = false;
-        const wasBlankData = isBlankTripData(trip);
-        const previousPlanning = trip.planning ? normalizePlanning(trip.planning) : null;
+        const wasBlankData = isBlankTripData(draft);
+        const previousPlanning = draft.planning ? normalizePlanning(draft.planning) : null;
         const wasAutoSummary = wasBlankData || (Boolean(previousPlanning)
-          && (!trip.summary || trip.summary === planningSummaryFor(trip.destination, previousPlanning.days)));
+          && (!draft.summary || draft.summary === planningSummaryFor(draft.destination, previousPlanning.days)));
         if (args.title !== undefined) {
           const title = String(args.title || '').trim().slice(0, 80);
           if (!title) throw new Error('行程名称不能为空。');
-          if (trip.title !== title) { trip.title = title; changed.push('名称'); }
+          if (draft.title !== title) { draft.title = title; changed.push('名称'); }
         }
         if (args.destination !== undefined) {
           const destination = String(args.destination || '').trim();
-          if (trip.destination !== destination) { trip.destination = destination; changed.push('目的地'); needsSolve = true; }
+          if (draft.destination !== destination) { draft.destination = destination; changed.push('目的地'); needsSolve = true; }
         }
         if (args.date !== undefined) {
           const date = String(args.date || '');
           if (!validDateText(date)) throw new Error('日期必须是有效的 YYYY-MM-DD。');
-          if (trip.date !== date) { trip.date = date; changed.push('日期'); needsSolve = true; }
+          if (draft.date !== date) { draft.date = date; changed.push('日期'); needsSolve = true; }
         }
         if (args.summary !== undefined) {
           const summary = String(args.summary || '').trim();
-          if (trip.summary !== summary) { trip.summary = summary; changed.push('摘要'); }
+          if (draft.summary !== summary) { draft.summary = summary; changed.push('摘要'); }
         }
         if (args.constraints !== undefined) {
           if (!Array.isArray(args.constraints)) throw new Error('constraints 必须是数组。');
@@ -2572,44 +2750,49 @@ async function executeAiTool(name, args, entry) {
             if (!label || !value) throw new Error('每条约束必须包含非空的 label 和 value。');
             constraints.push({ id: `constraint-${constraints.length + 1}`, label, value });
           }
-          trip.constraints = constraints;
+          draft.constraints = constraints;
           changed.push('约束');
         }
         const planningPatch = planningPatchFromArgs(args);
         if (Object.keys(planningPatch).length) {
-          const nextPlanning = normalizePlanning({ ...planningForEditor(trip), ...planningPatch });
+          const nextPlanning = normalizePlanning({ ...planningForEditor(draft), ...planningPatch });
           if (!previousPlanning || JSON.stringify(nextPlanning) !== JSON.stringify(previousPlanning)) {
-            trip.planning = nextPlanning;
-            trip.constraints = mergePlanningConstraints(trip.constraints, previousPlanning, nextPlanning);
+            draft.planning = nextPlanning;
+            draft.constraints = mergePlanningConstraints(draft.constraints, previousPlanning, nextPlanning);
             changed.push('规划条件');
             needsSolve = true;
           }
         }
-        if (wasAutoSummary && args.summary === undefined && trip.planning) {
-          const nextSummary = planningSummaryFor(trip.destination, trip.planning.days);
-          if (trip.summary !== nextSummary) {
-            trip.summary = nextSummary;
+        if (wasAutoSummary && args.summary === undefined && draft.planning) {
+          const nextSummary = planningSummaryFor(draft.destination, draft.planning.days);
+          if (draft.summary !== nextSummary) {
+            draft.summary = nextSummary;
             changed.push('摘要');
           }
         }
         if (!changed.length) result = fail('没有提供可更新的字段，或新值与当前内容相同。');
         else {
-          if (needsSolve) trip.replanRequested = true;
-          delete trip.placeholder;
-          trip.updatedAt = new Date().toISOString();
-          persistState();
-          const audit = currentPlanningAudit(trip);
-          const completed = !needsSolve && (!trip.planning || Boolean(audit?.complete));
-          result = {
-            ok: true,
-            mutated: true,
-            message: `已更新：${changed.join('、')}。${needsSolve ? '行程日期、目的地或规划条件已变更，请按需更新路线模型并调用 run_solver 重新求解。' : ''}`,
-            needsSolve,
-            completed,
-            needsRevision: !completed,
-            planningAudit: audit,
-            planningAuditStale: Boolean(trip.planning && !audit),
-          };
+          if (needsSolve) draft.replanRequested = true;
+          delete draft.placeholder;
+          draft.updatedAt = new Date().toISOString();
+          const index = workspace.trips.findIndex((item) => item.id === draft.id);
+          if (index < 0) result = fail('当前行程已经不存在。');
+          else {
+            workspace.trips[index] = draft;
+            persistState();
+            const audit = currentPlanningAudit(draft);
+            const completed = !needsSolve && (!draft.planning || Boolean(audit?.complete));
+            result = {
+              ok: true,
+              mutated: true,
+              message: `已更新：${changed.join('、')}。${needsSolve ? '行程日期、目的地或规划条件已变更，请按需更新路线模型并调用 run_solver 重新求解。' : ''}`,
+              needsSolve,
+              completed,
+              needsRevision: !completed,
+              planningAudit: audit,
+              planningAuditStale: Boolean(draft.planning && !audit),
+            };
+          }
         }
       }
     } else if (name === 'apply_route_model') {
@@ -2919,7 +3102,7 @@ function startAiRequest(trip, config, triggerMessageId = null, images = []) {
     createdTripId: null,
   };
   pendingAi.set(originTripId, entry);
-  const undoSnapshot = JSON.stringify(workspace);
+  const undoSnapshot = JSON.stringify(trip);
   const timeoutId = window.setTimeout(() => {
     entry.timedOut = true;
     controller.abort();
@@ -3002,7 +3185,9 @@ function startAiRequest(trip, config, triggerMessageId = null, images = []) {
     };
     if (entry.actions.length) meta.actions = entry.actions;
     addChatMessage(current, 'assistant', finalText, meta);
-    if (entry.actions.length) setAiUndo(undoSnapshot, current.id);
+    if (entry.actions.length) {
+      setAiUndo(undoSnapshot, originTripId, entry.tripId, entry.createdTripId);
+    }
     const saved = persistState();
     if (selectedTripId === current.id) {
       render('latest');
@@ -3136,6 +3321,17 @@ function render(scrollMode = 'preserve') {
 
     <div id="chat-scroll" class="chat-scroll">
       <div class="chat-thread">
+        ${recoveryPayload ? `
+        <section class="chat-recovery" aria-label="原始数据备份">
+          <div class="chat-recovery-copy">
+            <strong>已保留原始数据备份</strong>
+            <p>${esc(recoverySummary)}</p>
+          </div>
+          <div class="chat-recovery-actions">
+            <button type="button" class="web-btn" data-action="download-recovery">下载原始备份</button>
+            <button type="button" class="web-btn" data-action="dismiss-recovery">关闭提示</button>
+          </div>
+        </section>` : ''}
         ${userInitial}
         ${initialAssistant}
         ${renderStoredChat(trip, artifactHtml, lastAssistantIndex)}
@@ -3681,14 +3877,7 @@ function createTripFromValues(values) {
   if (!title) throw new Error('请填写行程名称。');
   if (!validDateText(date)) throw new Error('请填写有效的日期。');
 
-  const base = `trip-${date.replaceAll('-', '')}`;
-  let id = base;
-  let suffix = 2;
-  while (workspace.trips.some((trip) => trip.id === id)) {
-    id = `${base}-${suffix}`;
-    suffix += 1;
-  }
-  clearTripTombstone(id);
+  const id = createTripId('trip');
 
   const constraints = hasStructuredPlanning ? planningToConstraints(planning) : [];
   if (!hasStructuredPlanning) {
@@ -3846,6 +4035,7 @@ async function handleNewTripSubmit(event) {
       clearAiUndo();
       if (newTripDialog.open) newTripDialog.close();
       delete newTripForm.dataset.inlineTripId;
+      if (creating) reassignTripId(trip, createTripId('trip'));
       const saved = persistState();
       render(creating ? 'top' : 'preserve');
       app.querySelector('#composer-input')?.focus();
@@ -4925,6 +5115,7 @@ function handleModelClear() {
 }
 
 function wireStaticUi() {
+  narrowLayoutQuery?.addEventListener?.('change', handleNarrowLayoutChange);
   populateModelSelects();
   for (const button of document.querySelectorAll('[data-close]')) {
     button.addEventListener('click', () => button.closest('dialog')?.close());
@@ -5052,6 +5243,10 @@ function wireStaticUi() {
     } else if (action === 'export') {
       const filename = downloadState();
       showToast(`已导出 ${workspace.trips.length} 趟行程：${filename}`);
+    } else if (action === 'download-recovery') {
+      downloadRecoveryBackup();
+    } else if (action === 'dismiss-recovery') {
+      dismissRecoveryBackup();
     } else if (action === 'model-settings') {
       openModelDialog();
     } else if (action === 'sync-settings') {
@@ -5143,6 +5338,7 @@ async function init() {
   let restoreError = null;
   let aiRestoreError = null;
   let loadedSavedWorkspace = false;
+  let recoveryDetected = false;
   if (storageOK) {
     let saved = null;
     try {
@@ -5151,13 +5347,43 @@ async function init() {
       restoreError = error;
       storageOK = false;
     }
+    lastStoredState = saved || null;
     if (saved) {
+      let parsed = null;
       try {
-        workspace = normalizeState(JSON.parse(saved));
-        selectedTripId = workspace.activeTripId;
-        loadedSavedWorkspace = true;
+        parsed = JSON.parse(saved);
       } catch (error) {
         restoreError = error;
+      }
+      if (parsed) {
+        try {
+          workspace = normalizeState(parsed);
+          selectedTripId = workspace.activeTripId;
+          loadedSavedWorkspace = true;
+        } catch (error) {
+          const recovered = recoverWorkspaceState(parsed);
+          if (recovered.state) {
+            const parts = [];
+            if (recovered.duplicateIds.length) parts.push(`修复 ${recovered.duplicateIds.length} 个重复编号`);
+            if (recovered.invalidTrips) parts.push(`跳过 ${recovered.invalidTrips} 趟无法读取的行程`);
+            workspace = recovered.state;
+            selectedTripId = workspace.activeTripId;
+            loadedSavedWorkspace = true;
+            restoreError = null;
+            recoveryDetected = true;
+            keepRecoveryBackup(
+              saved,
+              `已自动恢复 ${recovered.state.trips.length} 趟行程${parts.length ? `（${parts.join('，')}）` : ''}。原始数据已保留，可先下载备份再继续使用。`,
+            );
+          } else {
+            restoreError = error;
+            recoveryDetected = true;
+            keepRecoveryBackup(saved, '浏览器里的旧行程无法读取，原始数据已保留。可以先下载原始备份，再继续使用新的空白对话。');
+          }
+        }
+      } else {
+        recoveryDetected = true;
+        keepRecoveryBackup(saved, '浏览器里的旧行程不是有效的 JSON，原始数据已保留。可以先下载原始备份，再继续使用新的空白对话。');
       }
     }
     if (storageOK) {
@@ -5180,16 +5406,34 @@ async function init() {
   if (!workspace) {
     workspace = createInitialWorkspace();
   }
+  if (!recoveryPayload && storageOK) {
+    try {
+      const previousBackup = window.localStorage.getItem(RECOVERY_KEY);
+      if (previousBackup) {
+        recoveryPayload = previousBackup;
+        recoverySummary = '有一份此前保留的原始数据备份，可以下载后核查。如果问题已经处理，可关闭本提示。';
+      }
+    } catch {
+      /* storage unavailable */
+    }
+  }
   ensureFreshConversation();
+  if (recoveryDetected) persistState();
 
   if (storageOK && loadedSavedWorkspace) {
     try {
       const savedUndo = window.localStorage.getItem(AI_UNDO_KEY);
       if (savedUndo) {
         const parsed = JSON.parse(savedUndo);
-        const snapshot = parsed?.snapshot ? JSON.parse(parsed.snapshot) : null;
+        const original = parsed?.originalTrip ? JSON.parse(parsed.originalTrip) : null;
         const tripExists = workspace.trips.some((trip) => trip.id === parsed?.tripId);
-        if (parsed?.tripId && parsed?.snapshot && Array.isArray(snapshot?.trips) && tripExists) aiUndo = parsed;
+        const valid = parsed?.version === 2
+          && parsed?.tripId
+          && parsed?.originalTripId
+          && parsed?.originalTrip
+          && original?.id === parsed.originalTripId
+          && tripExists;
+        if (valid) aiUndo = parsed;
         else window.localStorage.removeItem(AI_UNDO_KEY);
       }
     } catch {

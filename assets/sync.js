@@ -1,6 +1,7 @@
 export const SYNC_STORAGE_KEY = 'travel-tool-notes.sync.v1';
 export const SYNC_GIST_DESCRIPTION = '行旅 · 工具手记 — 加密同步备份';
 export const SYNC_GIST_FILE = 'travel-tool-notes.sync.json';
+export const MAX_GIST_CONTENT_BYTES = 10 * 1024 * 1024;
 
 const GITHUB_API = 'https://api.github.com';
 const PBKDF2_ITERATIONS = 210000;
@@ -262,14 +263,23 @@ function gistContent(envelope) {
   return JSON.stringify(envelope, null, 2);
 }
 
+function ensureGistContentSize(content) {
+  const size = encoder.encode(content).length;
+  if (size <= MAX_GIST_CONTENT_BYTES) return;
+  const megabytes = (size / 1024 / 1024).toFixed(1);
+  throw new Error(`加密备份约 ${megabytes} MB，超过单个 Gist 文件约 10 MB 的可恢复上限。请先导出本机备份，清理部分聊天记录后再上传。`);
+}
+
 export async function createSyncGist(config, envelope, { signal } = {}) {
+  const content = gistContent(envelope);
+  ensureGistContentSize(content);
   const data = await githubFetch(config, '/gists', {
     method: 'POST',
     signal,
     body: {
       description: SYNC_GIST_DESCRIPTION,
       public: false,
-      files: { [SYNC_GIST_FILE]: { content: gistContent(envelope) } },
+      files: { [SYNC_GIST_FILE]: { content } },
     },
   });
   if (!data?.id) throw new Error('GitHub 没有返回新建 Gist 的地址。');
@@ -277,25 +287,57 @@ export async function createSyncGist(config, envelope, { signal } = {}) {
 }
 
 export async function updateSyncGist(config, gistId, envelope, { signal } = {}) {
+  const content = gistContent(envelope);
+  ensureGistContentSize(content);
   const data = await githubFetch(config, `/gists/${encodeURIComponent(gistId)}`, {
     method: 'PATCH',
     signal,
     body: {
-      files: { [SYNC_GIST_FILE]: { content: gistContent(envelope) } },
+      files: { [SYNC_GIST_FILE]: { content } },
     },
   });
   if (!data?.id) throw new Error('GitHub 没有返回更新后的 Gist。');
   return data;
 }
 
+async function fetchGistRawText(rawUrl, { signal } = {}) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error('云端同步文件被截断，但没有提供可读取的 raw_url。');
+  }
+  if (url.protocol !== 'https:' || url.hostname !== 'gist.githubusercontent.com') {
+    throw new Error('云端同步文件的 raw_url 不在 GitHub Gist 域内，已停止读取。');
+  }
+  let response;
+  try {
+    response = await fetch(url, { signal, headers: { Accept: 'text/plain' } });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw new Error('云端同步文件超过 API 返回上限，尝试读取 raw_url 时网络请求失败。');
+  }
+  if (!response.ok) throw new Error(`读取大型 Gist 同步文件失败（HTTP ${response.status}）。`);
+  const content = await response.text();
+  if (encoder.encode(content).length > MAX_GIST_CONTENT_BYTES) {
+    throw new Error('云端同步文件超过约 10 MB，当前页面无法直接读取；请先导出或使用 git clone。');
+  }
+  return content;
+}
+
 export async function fetchSyncGist(config, gistId, { signal } = {}) {
   const gist = await githubFetch(config, `/gists/${encodeURIComponent(gistId)}`, { signal });
   const file = gist?.files?.[SYNC_GIST_FILE];
-  if (!file?.content) throw new Error('云端 Gist 里没有同步文件。');
-  if (file.truncated) throw new Error('云端同步文件超过 GitHub API 的返回上限，暂时无法读取。');
+  if (!file) throw new Error('云端 Gist 里没有同步文件。');
+  let content = file.content;
+  if (file.truncated || typeof content !== 'string' || !content) {
+    if (!file.raw_url) throw new Error('云端同步文件超过 GitHub API 的返回上限，也没有 raw_url 可读取。');
+    content = await fetchGistRawText(file.raw_url, { signal });
+  }
+  if (!content) throw new Error('云端 Gist 里没有同步文件内容。');
   let envelope;
   try {
-    envelope = JSON.parse(file.content);
+    envelope = JSON.parse(content);
   } catch {
     throw new Error('云端同步文件不是有效的加密 JSON。');
   }

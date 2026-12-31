@@ -1,5 +1,11 @@
 export const MODEL_STORAGE_KEY = 'travel-tool-notes.ai.v1';
 
+// Anthropic 的 max_tokens 是必填项，超过模型自身输出上限才会被拒绝。2048 会在
+// 较长的 routeModel 工具参数写到一半时截断；8192 能容纳整段路线模型并给普通
+// 回复留出余量，也落在 Claude 3.5 及更新常见模型的输出上限内。调用方仍可通过
+// maxTokens 显式覆盖（连接测试使用小值，或为更大模型设置更高上限）。
+export const ANTHROPIC_DEFAULT_MAX_TOKENS = 8192;
+
 export const PROTOCOLS = [
   { id: 'openai', label: 'OpenAI 兼容（chat/completions）' },
   { id: 'anthropic', label: 'Anthropic Messages' },
@@ -367,11 +373,19 @@ function normalizeThreadMessages(messages) {
     if (images.length) item.images = images;
     if (raw.role === 'assistant') {
       if (toolCalls.length) {
-        item.toolCalls = toolCalls.map((call) => ({
-          id: String(call.id ?? ''),
-          name: String(call.name ?? ''),
-          arguments: typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments ?? {}),
-        }));
+        item.toolCalls = toolCalls.map((call) => {
+          const normalizedCall = {
+            id: String(call.id ?? ''),
+            name: String(call.name ?? ''),
+            arguments: typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments ?? {}),
+          };
+          // Gemini 把签名挂在这个 functionCall part 上；它是不透明的，只能原样
+          // 跟着同一次调用回传，不能复制到并行调用或别的协议请求里。
+          if (typeof call.thoughtSignature === 'string' && call.thoughtSignature) {
+            normalizedCall.thoughtSignature = call.thoughtSignature;
+          }
+          return normalizedCall;
+        });
       }
       if (typeof raw.reasoning === 'string' && raw.reasoning) item.reasoning = raw.reasoning;
     }
@@ -486,12 +500,16 @@ function toGeminiContents(messages) {
       for (const call of message.toolCalls || []) {
         let args = {};
         try { args = JSON.parse(call.arguments || '{}'); } catch { args = {}; }
-        parts.push({
+        const part = {
           functionCall: {
             name: call.name,
             args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
           },
-        });
+        };
+        if (typeof call.thoughtSignature === 'string' && call.thoughtSignature) {
+          part.thoughtSignature = call.thoughtSignature;
+        }
+        parts.push(part);
       }
       appendRoleParts(out, 'model', parts);
     } else if (message.role === 'tool') {
@@ -558,7 +576,7 @@ export function buildChatRequest(config, { system = '', messages = [], tools = [
   } else if (config.protocol === 'anthropic') {
     body = {
       model: config.model,
-      max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? Math.floor(maxTokens) : 2048,
+      max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? Math.floor(maxTokens) : ANTHROPIC_DEFAULT_MAX_TOKENS,
       messages: toAnthropicMessages(normalized),
       stream: Boolean(stream),
     };
@@ -753,11 +771,15 @@ function consumeGeminiChunk(state, data, onText) {
       if (part.thought === true) state.reasoning += part.text;
       else appendText(state, part.text, onText);
     } else if (part?.functionCall) {
-      state.toolCalls.push({
+      const call = {
         id: `gemini-${state.toolCalls.length + 1}`,
         name: String(part.functionCall.name || ''),
         arguments: JSON.stringify(part.functionCall.args || {}),
-      });
+      };
+      if (typeof part.thoughtSignature === 'string' && part.thoughtSignature) {
+        call.thoughtSignature = part.thoughtSignature;
+      }
+      state.toolCalls.push(call);
     }
   }
   if (candidate?.finishReason) state.finishReason = candidate.finishReason;

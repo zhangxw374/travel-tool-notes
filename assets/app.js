@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1734';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1751';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1734';
+} from './models.js?v=20261231-1751';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,8 +24,8 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1734';
-import { createTripId } from './ids.js?v=20261231-1734';
+} from './sync.js?v=20261231-1751';
+import { createTripId } from './ids.js?v=20261231-1751';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -194,6 +194,9 @@ let pendingCloudWorkspace = null;
 let syncAutoTimer = null;
 let cloudPollTimer = null;
 let autoSyncBusy = false;
+let autoSyncWaitingForIdle = false;
+let autoSyncRetryDelay = 0;
+let lastAutoSyncError = '';
 let applyingCloudSync = false;
 let githubAuthTask = null;
 let githubLogin = null;
@@ -209,6 +212,7 @@ const pendingAi = new Map();
 const AI_REQUEST_TIMEOUT_MS = 120000;
 const AI_TEST_TIMEOUT_MS = 45000;
 const AI_LIST_TIMEOUT_MS = 30000;
+const AUTO_SYNC_TIMEOUT_MS = 60000;
 
 function probeStorage() {
   try {
@@ -628,13 +632,13 @@ function reassignTripId(trip, nextId) {
   return id;
 }
 
-function withoutFreshConversations(state) {
+function withoutFreshConversations(state, { allowEmpty = false } = {}) {
   if (!state || !Array.isArray(state.trips)) return null;
   const trips = state.trips.filter((trip) => !isFreshConversation(trip));
-  if (!trips.length) return null;
+  if (!trips.length && !allowEmpty) return null;
   const activeTripId = trips.some((trip) => trip.id === state.activeTripId)
     ? state.activeTripId
-    : trips[0].id;
+    : (trips[0]?.id || '');
   return {
     schemaVersion: state.schemaVersion ?? 1,
     activeTripId,
@@ -864,8 +868,8 @@ function normalizeTrip(raw) {
   return trip;
 }
 
-function normalizeState(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.trips) || raw.trips.length === 0) {
+function normalizeState(raw, { allowEmpty = false } = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.trips) || (!allowEmpty && raw.trips.length === 0)) {
     throw new Error('导入文件里没有可用的 trips。');
   }
   const trips = raw.trips.map(normalizeTrip);
@@ -876,7 +880,7 @@ function normalizeState(raw) {
   }
   const activeTripId = typeof raw.activeTripId === 'string' && ids.has(raw.activeTripId)
     ? raw.activeTripId
-    : trips[0].id;
+    : (trips[0]?.id || '');
   const deletedTrips = [];
   if (Array.isArray(raw.deletedTrips)) {
     const seenDeleted = new Set();
@@ -1012,7 +1016,7 @@ function persistState() {
     window.localStorage.setItem(STORAGE_KEY, serialized);
     lastStoredState = serialized;
     if (!cloudPollTimer && syncConfig?.autoSync) setupCloudAutoSync();
-    if (!applyingCloudSync) scheduleCloudAutoSync();
+    if (!applyingCloudSync) scheduleCloudAutoSync(autoSyncRetryDelay || 3500);
     return true;
   } catch {
     storageOK = false;
@@ -2448,6 +2452,7 @@ function summarizeAiActions(actions) {
 }
 
 function tripStateForTool(trip) {
+  const audit = currentPlanningAudit(trip);
   return {
     id: trip.id,
     title: trip.title,
@@ -2455,6 +2460,9 @@ function tripStateForTool(trip) {
     destination: trip.destination || '',
     summary: trip.summary || '',
     constraints: Array.isArray(trip.constraints) ? trip.constraints : [],
+    planning: trip.planning ?? null,
+    planningAudit: audit,
+    planningAuditStale: Boolean(trip.planning && !audit),
     routeModelLoaded: Boolean(trip.routeModel),
     plans: (Array.isArray(trip.plans) ? trip.plans : []).map((plan) => ({
       id: plan?.id || '',
@@ -2781,7 +2789,7 @@ async function executeAiTool(name, args, entry) {
             workspace.trips[index] = draft;
             persistState();
             const audit = currentPlanningAudit(draft);
-            const completed = !needsSolve && (!draft.planning || Boolean(audit?.complete));
+            const completed = !needsSolve && Boolean(audit?.complete);
             result = {
               ok: true,
               mutated: true,
@@ -2813,7 +2821,7 @@ async function executeAiTool(name, args, entry) {
           if (args.solve !== false) {
             const solved = solveTrip(trip);
             const audit = currentPlanningAudit(trip) || solved.planningAudit || null;
-            const completed = solved.ok && (!trip.planning || Boolean(audit?.complete));
+            const completed = solved.ok && Boolean(audit?.complete);
             persistState();
             result = {
               ok: solved.ok,
@@ -2846,7 +2854,7 @@ async function executeAiTool(name, args, entry) {
       else {
         const solved = solveTrip(trip);
         const audit = currentPlanningAudit(trip) || solved.planningAudit || null;
-        const completed = solved.ok && (!trip.planning || Boolean(audit?.complete));
+        const completed = solved.ok && Boolean(audit?.complete);
         persistState();
         result = {
           ok: solved.ok,
@@ -2987,8 +2995,10 @@ async function runAiConversation(entry, history, system, config, toolsEnabled) {
     entry.liveText = '';
     entry.phase = round === 0 ? '正在生成回复…' : '正在整理工具结果…';
     updateLiveAiRow(entry);
+    const roundTrip = aiTripForEntry(entry);
+    const roundSystem = roundTrip ? buildAiSystem(roundTrip, { toolsEnabled }) : system;
     const result = await chatTurn(config, {
-      system,
+      system: roundSystem,
       messages,
       tools,
       signal: entry.controller.signal,
@@ -3042,8 +3052,10 @@ async function runAiConversation(entry, history, system, config, toolsEnabled) {
   entry.liveText = '';
   entry.phase = '正在整理最终回复…';
   updateLiveAiRow(entry);
+  const finalTrip = aiTripForEntry(entry);
+  const finalSystem = finalTrip ? buildAiSystem(finalTrip, { toolsEnabled }) : system;
   const final = await chatTurn(config, {
-    system,
+    system: finalSystem,
     messages,
     tools: [],
     signal: entry.controller.signal,
@@ -3563,6 +3575,7 @@ function solveTrip(trip) {
     reports: result.reports,
   };
   if (result.plans.length > 0) {
+    delete trip.planningConfirmations;
     trip.plans = result.plans.map((plan) => ({
       ...plan,
       planningAudit: auditPlanAgainstPlanning(plan, trip),
@@ -4462,7 +4475,9 @@ function cancelSyncTask() {
 
 function validateSyncFields(config, { needPassphrase = true } = {}) {
   if (!config.token) return '请填写 GitHub Token。';
-  if (needPassphrase && config.passphrase.length < 8) return '同步口令至少需要 8 个字符。';
+  if (needPassphrase && (config.passphrase.length < 8 || !config.passphrase.trim())) {
+    return '同步口令至少需要 8 个字符，且不能全是空白。';
+  }
   if (!syncEncryptionAvailable()) {
     return '当前浏览器不支持 Web Crypto 加密；请使用 HTTPS 页面或 localhost 打开。';
   }
@@ -4752,8 +4767,6 @@ async function handleSyncPull() {
     setSyncStatus(validation, 'error');
     return;
   }
-  syncConfig = normalizeSyncConfig(draft);
-  persistSyncConfig(syncConfig);
   const task = startSyncTask('pull');
   setSyncStatus('正在读取并解密云端备份…', 'info');
   try {
@@ -4769,10 +4782,10 @@ async function handleSyncPull() {
     }
     const { gist, envelope } = await fetchSyncGist(draft, gistId, { signal: task.signal });
     const cloudWorkspace = await decryptWorkspace(envelope, draft.passphrase);
-    const normalized = normalizeState(cloudWorkspace);
+    const normalized = normalizeState(cloudWorkspace, { allowEmpty: true });
     const syncable = withoutFreshConversations(normalized);
     if (!syncable) {
-      setSyncStatus('云端备份只有空白「新对话」，没有可恢复的正式行程。', 'error');
+      setSyncStatus('云端备份里没有可恢复的正式行程（只有空白对话或删除记录）。', 'error');
       return;
     }
     pendingCloudWorkspace = syncable;
@@ -4821,7 +4834,7 @@ function setupCloudAutoSync() {
   cloudPollTimer = null;
   if (!syncConfig?.autoSync) return;
   cloudPollTimer = window.setInterval(() => {
-    if (syncConfig?.autoSync) scheduleCloudAutoSync(0);
+    if (syncConfig?.autoSync && !autoSyncRetryDelay && !autoSyncWaitingForIdle) scheduleCloudAutoSync(0);
   }, 30000);
 }
 
@@ -4838,6 +4851,9 @@ function scheduleCloudAutoSync(delayMs = 3500) {
 function handleSyncSettingChange() {
   syncConfig = readSyncForm();
   persistSyncConfig(syncConfig);
+  autoSyncWaitingForIdle = false;
+  autoSyncRetryDelay = 0;
+  lastAutoSyncError = '';
   if (syncConfig.autoSync) {
     if (!syncConfig.gistId && syncDialog.open) {
       setSyncStatus('请先上传一次或填写 Gist 地址，自动双向同步才能开始。', 'info');
@@ -4863,7 +4879,7 @@ function shouldDeferMergedApply() {
 }
 
 function applyCloudMergedWorkspace(merged, preservedFresh = null, freshWasActive = false) {
-  const normalized = normalizeState(merged);
+  const normalized = normalizeState(merged, { allowEmpty: true });
   workspace = normalized;
   if (!workspace.trips.some((trip) => trip.id === selectedTripId)) {
     selectedTripId = workspace.activeTripId;
@@ -4884,6 +4900,7 @@ function applyCloudMergedWorkspace(merged, preservedFresh = null, freshWasActive
     selectedTripId = workspace.activeTripId;
     activeTab = 'plans';
   }
+  if (!workspace.trips.length) ensureFreshConversation();
   for (const key of [...imageDrafts.keys()]) {
     if (!workspace.trips.some((trip) => trip.id === key)) imageDrafts.delete(key);
   }
@@ -4899,59 +4916,80 @@ function applyCloudMergedWorkspace(merged, preservedFresh = null, freshWasActive
 
 async function runCloudAutoSync() {
   if (autoSyncBusy || syncBusy) {
-    scheduleCloudAutoSync();
-    return;
-  }
-  if (pendingAi.size > 0) {
-    scheduleCloudAutoSync(1500);
+    scheduleCloudAutoSync(autoSyncRetryDelay || 3500);
     return;
   }
   const config = syncConfig;
-  if (!config?.autoSync || !config.token || !config.passphrase || !config.gistId) return;
+  if (!config?.autoSync || !config.token || !config.passphrase || !config.gistId) {
+    autoSyncWaitingForIdle = false;
+    autoSyncRetryDelay = 0;
+    lastAutoSyncError = '';
+    return;
+  }
+  if (shouldDeferMergedApply()) {
+    autoSyncWaitingForIdle = true;
+    scheduleCloudAutoSync(1800);
+    return;
+  }
+  autoSyncWaitingForIdle = false;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, AUTO_SYNC_TIMEOUT_MS);
   autoSyncBusy = true;
   try {
-    const { envelope } = await fetchSyncGist(config, config.gistId);
+    const { envelope } = await fetchSyncGist(config, config.gistId, { signal: controller.signal });
     if (pendingAi.size > 0) {
+      autoSyncWaitingForIdle = true;
       scheduleCloudAutoSync(1500);
       return;
     }
-    const remoteRaw = normalizeState(await decryptWorkspace(envelope, config.passphrase));
-    const remote = withoutFreshConversations(remoteRaw) || {
-      schemaVersion: 1,
-      activeTripId: '',
-      trips: [],
-      deletedTrips: remoteRaw.deletedTrips,
-    };
-    const localBefore = withoutFreshConversations(workspace);
-    if (!localBefore) return;
+    const remoteRaw = normalizeState(await decryptWorkspace(envelope, config.passphrase), { allowEmpty: true });
+    const remote = withoutFreshConversations(remoteRaw, { allowEmpty: true });
+    const localBefore = withoutFreshConversations(workspace, { allowEmpty: true });
     const preservedFresh = workspace.trips.find(isFreshConversation) || null;
     const freshWasActive = Boolean(preservedFresh && selectedTripId === preservedFresh.id);
     const merged = mergeWorkspaces(localBefore, remote);
-    if (!merged.trips.length) throw new Error('合并后没有行程，已暂停自动同步。');
     const localString = JSON.stringify(localBefore);
     const remoteString = JSON.stringify(remote);
     const mergedString = JSON.stringify(merged);
     if (mergedString !== localString) {
       if (shouldDeferMergedApply()) {
+        autoSyncWaitingForIdle = true;
         scheduleCloudAutoSync(1800);
         return;
       }
       applyCloudMergedWorkspace(merged, preservedFresh, freshWasActive);
       showToast('已从云端合并最新行程。');
     }
-    const mergedAfter = withoutFreshConversations(workspace);
+    const mergedAfter = withoutFreshConversations(workspace, { allowEmpty: true });
     if (mergedAfter && JSON.stringify(mergedAfter) !== remoteString) {
       const newEnvelope = await encryptWorkspace(mergedAfter, config.passphrase);
-      await updateSyncGist(config, config.gistId, newEnvelope);
+      await updateSyncGist(config, config.gistId, newEnvelope, { signal: controller.signal });
     }
+    lastAutoSyncError = '';
+    autoSyncRetryDelay = 0;
     if (syncDialog.open && !syncBusy) {
       setSyncStatus(`自动双向同步完成（${new Date().toLocaleTimeString('zh-CN', { hour12: false })}）。`, 'ok');
     }
   } catch (error) {
+    const message = timedOut || error?.name === 'AbortError'
+      ? `自动同步超时（${AUTO_SYNC_TIMEOUT_MS / 1000} 秒）。`
+      : String(error?.message || error);
     if (syncDialog.open && !syncBusy) {
-      setSyncStatus(`自动同步失败：${String(error?.message || error)}`, 'error');
+      setSyncStatus(`自动同步失败：${message}`, 'error');
     }
+    if (lastAutoSyncError !== message) {
+      showToast(`自动同步失败：${message}`, 'error');
+    }
+    lastAutoSyncError = message;
+    autoSyncRetryDelay = Math.min(autoSyncRetryDelay ? autoSyncRetryDelay * 2 : 30000, 300000);
+    autoSyncWaitingForIdle = false;
+    scheduleCloudAutoSync(autoSyncRetryDelay);
   } finally {
+    window.clearTimeout(timeoutId);
     autoSyncBusy = false;
   }
 }

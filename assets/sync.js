@@ -99,7 +99,7 @@ export async function decryptWorkspace(envelope, passphrase) {
     const key = await deriveKey(passphrase, salt, iterations);
     const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
     const workspace = JSON.parse(decoder.decode(plaintext));
-    if (!workspace || !Array.isArray(workspace.trips) || workspace.trips.length === 0) {
+    if (!workspace || !Array.isArray(workspace.trips)) {
       throw new Error('解密后的同步内容不是有效行程数据。');
     }
     return workspace;
@@ -118,9 +118,18 @@ function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+function stableJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (isObject(value)) {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
+  }
+  const encoded = JSON.stringify(value);
+  return encoded === undefined ? 'null' : encoded;
+}
+
 function mergeChatMessages(localChat, remoteChat) {
   const byId = new Map();
-  const anonymous = [];
+  const anonymous = new Map();
   for (const source of [localChat, remoteChat]) {
     for (const raw of Array.isArray(source) ? source : []) {
       if (!isObject(raw)) continue;
@@ -128,11 +137,12 @@ function mergeChatMessages(localChat, remoteChat) {
       if (copy.id) {
         if (!byId.has(copy.id)) byId.set(copy.id, copy);
       } else {
-        anonymous.push(copy);
+        const key = stableJson(copy);
+        if (!anonymous.has(key)) anonymous.set(key, copy);
       }
     }
   }
-  return [...byId.values(), ...anonymous].sort((left, right) => {
+  return [...byId.values(), ...anonymous.values()].sort((left, right) => {
     const timeDelta = timestamp(left.time) - timestamp(right.time);
     if (timeDelta !== 0) return timeDelta;
     return String(left.id || '').localeCompare(String(right.id || ''));

@@ -51,6 +51,17 @@ test('workspace merge uses the newer non-chat fields and unions chat by id', () 
   assert.deepEqual(merged.trips[0].chat.map((message) => message.id), ['a', 'b']);
 });
 
+test('legacy messages without ids are not duplicated by repeated merges', () => {
+  const legacy = trip('legacy', '旧聊天', '2027-01-01T10:00:00.000Z', {
+    chat: [{ role: 'user', text: '没有 id 的旧消息', time: '2027-01-01T09:59:00.000Z' }],
+  });
+  const state = { schemaVersion: 1, activeTripId: 'legacy', trips: [legacy], deletedTrips: [] };
+  const once = mergeWorkspaces(state, state);
+  const twice = mergeWorkspaces(once, once);
+  assert.equal(once.trips[0].chat.length, 1);
+  assert.equal(twice.trips[0].chat.length, 1);
+});
+
 test('sync encryption round-trips and rejects a wrong passphrase', async () => {
   const workspace = {
     schemaVersion: 1,
@@ -61,6 +72,17 @@ test('sync encryption round-trips and rejects a wrong passphrase', async () => {
   const envelope = await encryptWorkspace(workspace, 'correct-passphrase');
   assert.deepEqual(await decryptWorkspace(envelope, 'correct-passphrase'), workspace);
   await assert.rejects(() => decryptWorkspace(envelope, 'wrong-passphrase'));
+});
+
+test('empty workspaces with deletion tombstones can round-trip through sync', async () => {
+  const workspace = {
+    schemaVersion: 1,
+    activeTripId: '',
+    trips: [],
+    deletedTrips: [{ id: 'trip-deleted', deletedAt: '2027-01-02T00:00:00.000Z' }],
+  };
+  const envelope = await encryptWorkspace(workspace, 'correct-passphrase');
+  assert.deepEqual(await decryptWorkspace(envelope, 'correct-passphrase'), workspace);
 });
 
 test('truncated Gist responses are completed from raw_url', async () => {

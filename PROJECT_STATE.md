@@ -4,9 +4,9 @@
 
 ## 1. 当前任务
 
-- 目标：按独立审查报告修复已确认的数据一致性、条件核对、模型协议、求解性能和界面问题，并补上可执行测试与 CI。
-- 当前交付状态：第一批数据安全修复已上线并核对线上资源，功能提交为 `e9f64fd`；其余高优先项尚未完成。真实 GitHub 设备码授权仍需用户回来完成。
-- 验收标准：不再因日期相同、两个标签页或重复编号覆盖/卡死整个行程库；AI 更新失败不留下部分写入；撤销不恢复请求期间的其他行程；损坏数据可隔离并下载原始备份；Gist 超过 API 返回限制可回退读取，超大备份不能报成功。后续必须以自动测试覆盖修复，并保留现有建行程、条件编辑、云同步和内嵌表单流程。
+- 目标：按独立审查报告修复已确认的数据一致性、条件核对、模型协议、求解性能和界面问题，并补可执行测试与 CI。
+- 当前交付状态：第一批数据安全修复已上线（`e9f64fd`，验证状态 `eaa1e25`）；第二批求解器/条件核对、模型协议、自动同步和工具上下文修复已在本地完成并验证，待提交发布。审查中的 P1-8 求解器卡死、部分中优先和界面/无障碍项仍未处理。真实 GitHub 设备码授权仍需用户回来完成。
+- 验收标准：跨天转场可解；条件核对不再把已确认反例报成通过；Claude/Gemini 多轮工具调用协议正确；自动同步在空白、删除和失败场景可见且不反复拉取；测试可复跑。P1-8 性能项在后续批次验收。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、独立邮箱/密码账号、通用街道底图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
 
@@ -14,73 +14,72 @@
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
 - 审查报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-review-2026-12-31.md`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已发布 `e9f64fd`，包含内嵌条件表单、第一批数据安全修复、测试和 CI。
-- 基准提交 / 当前功能提交：基线 `3ecc1aa Record inline new-conversation form verification`；本轮第一批 `e9f64fd Fix trip identity, recovery, and sync data safety`。
-- 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 包含确定性求解器和条件核对器；`assets/sync.js` 使用 Web Crypto 与 GitHub Gist API；`relay/server.mjs` 为 Node.js 22+ 中转。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已发布 `eaa1e25`（第一批数据安全修复验证状态；功能提交 `e9f64fd`）。
+- 基准提交 / 当前功能提交：基线 `eaa1e25 Record data-integrity fix batch and CI verification`；第二批尚未提交。
+- 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 确定性求解器和条件核对器；`assets/sync.js` Web Crypto + GitHub Gist；`relay/server.mjs` Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
-- 测试命令：`npm test`（Node 22，无第三方依赖）；GitHub Actions 在 `.github/workflows/test.yml` 中运行同一命令。仓库此前没有测试/CI。
-- 环境前提：GitHub OAuth App 已启用 Device Flow；公开 Client ID 在 `index.html` 的 `web-config.githubOAuthClientId`；Railway 中转在线；云同步需要访问 `api.github.com`。
-- 基线结果：审查报告在 `3ecc1aa` 上确认了 9 类高优先问题和多项中优先问题。已开始按数据安全优先修复。
+- 测试命令：`npm test`（Node 22，无第三方依赖，当前 36 项）；`.github/workflows/test.yml` 在 main 推送和拉取请求时运行。
+- 基线结果：第一批修复已上线。第二批依据审查报告的已复现反例和真实导出函数的回归测试推进。
 
 ## 3. 当前计划与进度
 
-- 已完成第一批（本地，未提交）：行程和空白对话使用随机唯一编号；内嵌表单创建正式行程时分配新的 `trip-…` 编号；重复编号在加载时重新编号，损坏行程被隔离并显示原始备份下载条；Gist 超过 1 MB 时回退读取 `raw_url`，上传前拒绝超过约 10 MB 的文件；AI 撤销改为 Trip 级快照，创建行程的撤销会恢复原空白对话并移除新行程；`update_trip` 在深拷贝上完成全部校验后再提交；两个标签页保存前先合并外部最新工作区；跨 900 px 断点时重新计算抽屉和 `inert`；新增 Node 测试和 CI。
-- 进行中：第一批修复已发布并核对；下一批尚未开始。第一批只关闭数据安全、恢复、Gist 回退、多标签和断点问题，不等同于审查全部关闭。
-- 下一步（1–3 个具体动作）：为条件核对补表驱动回归后修复绝对时间、预算、必去项、到达/返程和步行上限（P1-5/P1-6）；修复 Anthropic 输出预算和 Gemini `thoughtSignature`（P1-7）；处理求解器主线程阻塞和剩余自动同步/工具上下文问题（P1-8、P2-1~P2-3、P2-6）。
-- 未完成高优先：P1-5 跨天转场、P1-6 条件核对误报、P1-7 模型协议、P1-8 求解器卡死；中优先级 P2-1~P2-3、P2-5~P2-9 及其他界面项仍待核处理。
+- 第二批已完成（本地、未提交）：
+  - 条件核对：存在 day 的转场/阶段统一到绝对分钟；跨午夜、外币预算、万元/千元、中文必去项连接词、到达前事件、无法解析返程、路线模型步长、全程步行上限均已修复并有 13 项回归测试（`tests/planner-regressions.test.mjs`）。
+  - 路线校验：连续转场衔接/时间倒序、`straightLineDetourFactor` 取值范围、无效日历日期/闭馆星期检查补齐。
+  - 模型协议：Anthropic 默认输出预算改为 8192（显式 `maxTokens` 保留）；Gemini `thoughtSignature` 从 functionCall part 解析、经历史规范化并回传到对应 part。新增 7 项模拟协议测试（`tests/models.test.mjs`）。
+  - 自动同步：本机只有空白占位时拉取远端正式行程；删除最后一趟正式行程会上传仅含墓碑的工作区；等待对话框/草稿/AI 时空闲等待，不反复拉取解密；失败时有页面提示、对话框状态、60 秒超时和 30 秒起指数退避；空工作区可加解密。
+  - 工具/同步细节：`get_trip_state` 返回 `planning`、`planningAudit`、`planningAuditStale`；每轮模型请求重建系统上下文；无 `planning` 时工具 `completed` 不再为真；重新成功求解会清除旧人工确认；无 ID 旧消息合并去重；拉取失败前不提前覆盖本机同步口令；全空白口令被拒绝。
+- 进行中：提交并发布第二批，线上核对。
+- 下一步（1–3 个具体动作）：处理 P1-8（8 景点求解冻结、主线程阻塞、取消/工作量上限）；继续清理 P2-12 界面/无障碍、relay 限流、同步口令提示等；补第二批文档后复测 web-smoke。
 
 ## 4. 改动范围
 
-- 修改文件：`assets/app.js`、`assets/sync.js`、`assets/chat.css`、`index.html`、`README.md`、`PROJECT_STATE.md`、`.gitignore`。
-- 新增文件：`assets/ids.js`、`package.json`、`tests/ids.test.mjs`、`tests/sync.test.mjs`、`tests/planner.test.mjs`、`tests/syntax.test.mjs`、`.github/workflows/test.yml`。
-- 未提交 / 未合并内容：第一批功能、测试、CI、文档和资源版本 `20261231-1734` 已提交并同步到 `gh-pages`；当前只有本交接状态文件的线上核对更新待提交。
+- 修改文件（第二批）：`assets/app.js`、`assets/models.js`、`assets/planner.js`、`assets/sync.js`、`index.html`、`README.md`、`PROJECT_STATE.md`、`tests/sync.test.mjs`。
+- 新增文件（第二批）：`tests/models.test.mjs`、`tests/planner-regressions.test.mjs`。
+- 未提交 / 未合并内容：第二批代码、测试、文档和资源版本 `20261231-1751`（app/base/site/icon 等）待提交。工作区另有并行的 `assets/chat.css` toast 样式改动和 index 中对应的 `?v=20261231-1750` 引用，不属于本次审查修复；提交时必须保留、不要回退。
 - 其他未完成改动：Railway VM 上的 `/app/server.mjs` 已更新并重启，包含 GitHub 设备码代理；`projects/travel-planner-relay` 已同步源码。
 
 ## 5. 验证证据
 
 | 检查项 | 命令或操作 | 结果 | 证据（输出/日志/截图路径） |
 |---|---|---|---|
-| 自动测试 | `npm test` | 通过 | 14 项全部通过：语法逐文件、随机编号、基本合并、加解密、截断 Gist `raw_url` 回退、10 MB 上传拒绝、示例求解两方案 19000/13300 |
-| 新建与内嵌创建 | Playwright 清空存储后提交内嵌表单「编号测试」 | 通过 | 占位 ID 为 `new-chat-<uuid>`，创建后变为新的 `trip-<uuid>`；存储只有一个正式行程，旧占位不再复用同一个 ID |
-| 工具原子性 | 模拟模型调用 `update_trip({title,summary,constraints:"bad"})` | 通过 | 返回失败后行程标题仍为「编号测试」、摘要/约束完全不变；没有撤销按钮，也没有“已执行”记录 |
-| 撤销隔离 | AI 请求修改行程 A 期间删除行程 B，再点撤销 | 通过 | 撤销后 A 标题恢复，B 保持删除且墓碑存在；不会复活的 B 不会重建 |
-| 新建撤销 | 模拟模型 `create_trip` 后点撤销 | 通过 | 新建行程移除并写墓碑，原「新对话」占位恢复，占位墓碑清除，撤销条消失 |
-| 撤销持久化 | 有效 AI 更新后刷新页面并点击撤销 | 通过 | 刷新后仍在目标行程显示撤销条，撤销版本为 2；撤销后标题恢复，其他正式行程保持不变 |
-| 损坏数据恢复 | 写入重复编号 + 一条无效日期行程后加载 | 通过 | 侧栏保留 2 趟可读行程并新增「新对话」，重复编号变随机，坏行程跳过；顶部出现原始备份提示和下载/关闭按钮；存储写入 3 条唯一编号 |
-| 原始备份闭环 | 点「关闭提示」后刷新 | 通过 | `travel-tool-notes.recovery.v1` 被移除，提示不再出现，恢复后的行程仍可加载 |
-| 多标签页 | A 新建行程，B 仍为旧页面，随后在 B 切换行程 | 通过 | B 保存前合并外部工作区，切换后侧栏出现 A 的新行程；A 刷新后新行程仍存在，未再被旧状态覆盖 |
-| 断点切换 | 390 px 打开抽屉后直接调到 1024 px | 通过 | 页面自动重渲染，主区 `inert=false`，输入框可聚焦，桌面侧栏展开且顶栏切换按钮隐藏 |
-| 跨引擎冒烟 | `web-smoke http://127.0.0.1:8787/?v=batch1-1734 --browsers=chrome,webkit --views=desktop,mobile` | 通过 | Chrome/WebKit × desktop/mobile 四个组合 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
-| 前序功能 | 之前阶段的 Playwright/Node 测试 | 通过 | 空白新对话入口、内嵌表单、条件创建/编辑、自动同步、桌面适配等已上线流程在本轮回归中保持；未改动求解器和模型协议 |
-| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 索引 5 处 `v=20261231-1734`；`index.html`、`app.js`、`sync.js`、`ids.js`、`chat.css` 线上哈希与本地一致；新恢复、合并、断点和 Gist 回退标记已出现 |
-| GitHub Actions | `gh run list --commit e9f64fd --workflow=test.yml` | 通过 | 同一提交的 2 个工作流运行均 `completed/success`（52941072344、52941082178） |
-| 线上冒烟 | `web-smoke https://zhangxw374.github.io/travel-tool-notes/?v=batch1-live-1734 --browsers=chrome,webkit --views=desktop,mobile` | 通过 | 四个组合均 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
+| 自动测试 | `npm test` | 通过 | 36 项全通过：语法逐文件、ID、基本合并、加解密、Gist 回退/大小、13 项 planner 反例、7 项模型协议、澳门样例 |
+| 跨天转场回归 | Node 真实 `validateRouteModel`/`solveModel` | 通过 | 次日 10:00 转场与次日 08:00 转场均返回 1 个方案，转场 day=2、阶段 day 对齐；样例澳门仍 19000/13300 两方案 |
+| 条件核对反例 | Node 真实 `auditPlanAgainstPlanning` | 通过 | 跨午夜 fail、外币 unverified、1 万/5千/1万元正确、必去中文切分 unverified、到达前事件 fail、晚上返程 unverified、步长/全程步行 fail、模糊全程 unverified |
+| 模型协议 | Node 模拟 `chatTurn`/`buildChatRequest` | 通过 | Anthropic 默认 `max_tokens=8192`，显式 17/16000 覆盖；Gemini JSON/SSE 签名保留并在下一轮 functionCall part 原样回传，不复制到并行调用，OpenAI/Anthropic 不含该字段；无真实 API Key |
+| 自动同步空白拉取 | Playwright 模拟 GitHub Gist | 通过 | 本机只有空白占位时自动拉取远端正式行程，侧栏得到「云端行程」「新对话」，1 个空白占位，无 PATCH |
+| 删除最后一程 | 本机仅空白 + 删除墓碑，模拟 Gist | 通过 | 捕获 PATCH，解密后 trips=[]、deletedTrips 含被删远端行程；本机保留空白对话 |
+| 自动同步失败/等待 | Playwright 模拟 500 与打开导入对话框 | 通过 | 关闭对话框时显示「自动同步失败…」；重试间隔内仅 1 次请求；打开导入对话框 4.5 秒内 0 次 GET，关闭后才拉取并合并 |
+| 工具上下文 | 模拟两轮工具请求 | 通过 | 第一轮 system 含旧标题，第二轮 system 已含新标题且不含旧标题；`get_trip_state` 的 planning/planningAudit 字段仅在代码层确认，独立嵌套断言待补 |
+| 多标签/断点 | 第一批浏览器复测 | 通过 | 第二标签保存前合并外部新行程；跨 900px 断点重渲染，main 不 inert、输入框可聚焦 |
+| 跨引擎冒烟 | `web-smoke http://127.0.0.1:8787/?v=round2-1751 --browsers=chrome,webkit --views=desktop,mobile` | 通过 | 四个组合 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
+| 线上资源 | 第二批提交后核对 | 未验证 | 待提交并推送 `gh-pages` 后检查版本与哈希；第一批已核对 |
+| GitHub Actions | 第一批 2 个运行 | 通过 | e9f64fd 的两次 test 工作流均 success；第二批推送后需再核对 |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
 
 ## 6. 未验证项、假设与残余风险
 
-- 尚有已确认未修：P1-5 跨天转场、P1-6 条件核对的 8 个反例、P1-7 Anthropic/Gemini 协议、P1-8 8 景点求解冻结；这些仍会在真实用户场景中出现，不能把本批完成当成审查全部关闭。
-- 中优先未修：自动同步在只有空白占位时不会拉取远端、删除最后一趟正式行程不会上传墓碑、自动同步失败在关闭对话框时静默、延迟应用时重复拉取解密、人工确认跨求解保留、`get_trip_state` 缺少 `planning/planningAudit`、无 ID 聊天合并重复、同步口令提前落盘、relay 限流、部分无障碍/长文本问题。
-- 第一批残余风险：随机编号对旧版本已经发生冲突的跨设备数据不能凭空区分；本机重复编号可恢复，但两端不同行程若都以旧版相同 `trip-YYYYMMDD` 同步且未形成重复本地状态，仍需后续冲突策略。两标签页并发写入的极端竞态（同时读取后同时写入）尚未用 Web Locks，且当前只在写入或重新加载时看到其他标签页的修改，不会实时推送；真实两台设备同时编辑同一 Trip 也未测试。
-- Gist 大文件：`raw_url` 回退由模拟响应测试，未用真实超过 1 MB 的 Gist 验证 CORS；10 MB 限制来自 GitHub 文档，上传被拒绝的提示未在真实 Gist 上验证。真实 GitHub 登录与 Gist 读写仍未实测。
-- 模型协议和性能项尚未修复；没有真实付费 API 或真实超大 Gist 测试。Firefox 当前不可用，原生 Safari 与真实 Windows 系统字体未单独自动化验证。
+- 仍未修的高优先：P1-8（8 景点最坏输入同步冻结主线程、无取消/工作量上限）。
+- 仍未修的已确认中优先/界面项：P2-8 relay 限流与 Host/上游超时、P2-9 上传新口令前确认、P2-12 长文本裁切/表单错误焦点/拖选关闭弹窗/对比度/焦点/朗读状态、P2-10 配额失败提示细化；P2-4 已清人工确认但无浏览器回归断言；P2-6 的 get_trip_state planning 字段已代码层面修改，独立嵌套断言尚未重跑；P2-1~P2-3 自动同步由模拟 API 验证，真实多设备/网络未测。
+- 模型：Anthropic/Gemini 只做请求体和模拟响应测试，没有真实付费 Key；Claude 实际 tokenizer 与 8192 上限是否覆盖更长路线未知；Gemini 签名只保留 functionCall part，文本/thinking part 签名未处理。
+- 求解器：无真实浏览器性能测量（P1-8 待做）；新增的日期/时间校验可能让过去能通过但日期非法的模型报错，这是预期收紧。
+- 真实 GitHub 登录/Token 的 Gist 操作、两个设备同时编辑同一 Trip、真实移动网络限流、真实 iPhone Safari 与软键盘未验证。
+- 工作区并行 toast 样式改动不属于本轮；合并或发布时注意不要误提交/覆盖。
 
 ## 7. 关键决策
 
-- 决策：新行程和空白占位使用 `crypto.randomUUID()` 派生 ID，前缀分别为 `trip` 和 `new-chat`；内嵌表单转正式行程时重新分配 `trip-…` 编号。
-- 原因：原来按日期生成的编号在跨设备或同一天多趟时碰撞，后果是静默覆盖或整库加载失败；随机编号消除了生成层面的冲突。
-- 决策：AI 撤销只保存目标 Trip 的 JSON 快照和原/新 Trip id；创建行程时记录要恢复的占位和目标新行程，撤销时按 id 替换/移除，不恢复整个 workspace。
-- 原因：请求期间对其他行程的改名、删除、编辑不属于这次 AI 操作，整库恢复会制造更强的数据丢失；Trip 级撤销保留旧能力并隔离并发操作。
-- 决策：`update_trip` 在深拷贝上完成所有字段校验和派生，只有全部成功才替换 workspace 中对应 Trip；失败时不调用 `persistState`，也不记录已执行。
-- 原因：工具参数由模型生成，后置字段失败不能留下前面已写入的部分修改。
-- 决策：页面加载时若严格 `normalizeState` 失败，先逐趟 salvage：坏行程隔离、重复编号重新编号、保留可读行程并把原始 JSON 放到恢复键和下载条中。
-- 原因：一键损坏不应让全部行程不可见，也不能在用户不知情时覆盖原数据。
-- 决策：保存前读取 localStorage；若与上次本机写入不同，先与本机其他标签页的状态合并。跨 900 px 断点重新渲染侧栏状态。
-- 原因：直接整库写入会让旧标签页覆盖新标签页；移动/桌面状态不能只依赖页面加载时的 `matchMedia`。
-- 决策：Gist API 返回 `truncated` 时用响应的 `raw_url` 读取完整文件；上传前在客户端限制约 10 MB 并在失败时明确提示。
-- 原因：GitHub API 只返回约 1 MB 内容；不能把上传成功当作可恢复，也不能读取截断 JSON。
-- 之前决策保留：路线求解与条件核对分开；条件/人工确认带签名失效；多日阶段用 1 起始 `day`；桌面保留 860 px 阅读列；空白占位不参与自动同步上传。
+- 决策：以 `day` 构造绝对分钟（`(day-1)*1440 + parseClock`），并让没有 `day` 的转场继承 next stage day（同一天则 previous day）。
+- 原因：跨日转场曾把次日 10:00 当作第 1 天 10:00 截止，合法的多日路线会被判不可行；旧数据仍按 day=1 保持兼容。
+- 决策：条件核对对无法可靠解析或非人民币的条件保守标 unverified/fail，而不是猜测成通过。
+- 原因：条件核对是产品核心承诺，误报通过比多要求人工确认更伤可信度。
+- 决策：Anthropic 默认 8192 输出预算，Gemini functionCall part 的 thoughtSignature 作为不透明字段随该调用回传，不复制到并行调用或其他协议。
+- 原因：完整路线模型超过 2048 token，且 Gemini 3 系列工具往返需要原签名；显式小预算（连接/工具测试）仍保留。
+- 决策：自动同步等待可用时机时暂停拉取，并在可用时再取最新远端；错误时页面提示并对同一错误去重，按 30 秒起指数退避、最长 300 秒。
+- 原因：原实现会在打开对话框期间每 1.8 秒重新 GET+PBKDF2+解密；失败在对话框关闭时静默或无限施压。
+- 决策：允许仅含墓碑的工作区加密同步；本机只有空白占位时也参与合并拉取，但上传仍排除空白占位。
+- 原因：删除最后一趟行程需要跨设备传播，而空白占位不是正式数据；空工作区不能当成损坏文件拒绝解密。
+- 之前决策保留：Trip 级 AI 撤销、随机 ID 和占位转正换号、原子 `update_trip`、加载时数据 salvage 与原始备份下载、标签页保存前合并、断点重渲染、Gist raw_url 回退与 10 MB 大小保护。
 
 ## 8. 待确认问题
 
@@ -89,7 +88,7 @@
 
 ## 9. 相关文档与链接
 
-- 线上预览：https://zhangxw374.github.io/travel-tool-notes/?refresh=16
+- 线上预览：https://zhangxw374.github.io/travel-tool-notes/?refresh=17
 - 仓库：https://github.com/zhangxw374/travel-tool-notes
 - 审查报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-review-2026-12-31.md`
 - GitHub OAuth App：https://github.com/settings/applications/new

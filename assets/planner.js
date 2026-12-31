@@ -82,6 +82,45 @@ function validateDayNumber(value, label) {
   assert(Number.isInteger(value) && value >= 1 && value <= 366, `${label} must be an integer from 1 to 366`);
 }
 
+function stageDayNumber(stage) {
+  return Number.isInteger(stage.day) ? stage.day : 1;
+}
+
+function absoluteClock(day, clockText, label) {
+  return (day - 1) * 1440 + parseClock(clockText, label);
+}
+
+function resolveTransferDay(transfer, previousStageDay, nextStageDay) {
+  if (Number.isInteger(transfer.day)) return transfer.day;
+  if (previousStageDay !== undefined && nextStageDay !== undefined) {
+    return previousStageDay === nextStageDay ? previousStageDay : nextStageDay;
+  }
+  return nextStageDay ?? previousStageDay ?? 1;
+}
+
+function resolvedTransferDay(journey, indexInJourney, transferById, stageById) {
+  const transfer = transferById.get(journey[indexInJourney]?.ref);
+  if (!transfer) return undefined;
+  if (Number.isInteger(transfer.day)) return transfer.day;
+  let previousDay;
+  let nextDay;
+  for (let index = indexInJourney - 1; index >= 0; index -= 1) {
+    if (journey[index].type === 'stage') {
+      const stage = stageById.get(journey[index].ref);
+      if (stage) previousDay = stageDayNumber(stage);
+      break;
+    }
+  }
+  for (let index = indexInJourney + 1; index < journey.length; index += 1) {
+    if (journey[index].type === 'stage') {
+      const stage = stageById.get(journey[index].ref);
+      if (stage) nextDay = stageDayNumber(stage);
+      break;
+    }
+  }
+  return resolveTransferDay(transfer, previousDay, nextDay);
+}
+
 function nodeId(value, label) {
   assert(typeof value === 'string' && value.length > 0 && !value.includes('>'), `${label} must be a non-empty node id without ">"`);
   return value;
@@ -96,6 +135,9 @@ function validateEvent(event, label) {
 
 export function validateRouteModel(model) {
   assert(isObject(model), 'routeModel must be an object');
+  if (model.date !== undefined) {
+    assert(validIsoDate(model.date), 'routeModel.date must be a valid calendar date (YYYY-MM-DD)');
+  }
   const version = model.version ?? 1;
   assert(version === 1, 'routeModel.version must be 1');
 
@@ -158,6 +200,10 @@ export function validateRouteModel(model) {
   if (model.walkingSpeedMetersPerMinute !== undefined) {
     assertFiniteNumber(model.walkingSpeedMetersPerMinute, 'routeModel.walkingSpeedMetersPerMinute must be a number');
     assert(model.walkingSpeedMetersPerMinute > 0, 'routeModel.walkingSpeedMetersPerMinute must be positive');
+  }
+  if (model.straightLineDetourFactor !== undefined) {
+    assertFiniteNumber(model.straightLineDetourFactor, 'routeModel.straightLineDetourFactor must be a number');
+    assert(model.straightLineDetourFactor > 0, 'routeModel.straightLineDetourFactor must be positive');
   }
 
   if (model.walkMatrix !== undefined) {
@@ -292,11 +338,22 @@ export function validateRouteModel(model) {
   const journey = model.journey;
   assert(Array.isArray(journey) && journey.length > 0, 'routeModel.journey must be a non-empty array');
   const stageSeen = new Set();
+  const transferDayAt = (indexInJourney) => resolvedTransferDay(journey, indexInJourney, transferById, stageById);
   for (let index = 0; index < journey.length; index += 1) {
     const item = journey[index];
     assert(isObject(item), `journey[${index}] must be an object`);
     if (item.type === 'transfer') {
       assert(transferById.has(item.ref), `journey[${index}] references unknown transfer "${item.ref}"`);
+      const previous = journey[index - 1];
+      if (previous?.type === 'transfer') {
+        const previousTransfer = transferById.get(previous.ref);
+        const transfer = transferById.get(item.ref);
+        assert(previousTransfer.to === transfer.from,
+          `transfer "${previousTransfer.id}" must end where transfer "${transfer.id}" starts`);
+        assert(absoluteClock(transferDayAt(index), transfer.depart, `${transfer.id}.depart`)
+          >= absoluteClock(transferDayAt(index - 1), previousTransfer.arrive, `${previousTransfer.id}.arrive`),
+          `transfer "${transfer.id}" cannot depart before transfer "${previousTransfer.id}" arrives`);
+      }
     } else if (item.type === 'stage') {
       assert(journey[index - 1]?.type !== 'stage', 'journey must separate consecutive stages with a transfer');
       const stage = stageById.get(item.ref);
@@ -307,16 +364,19 @@ export function validateRouteModel(model) {
       if (previous?.type === 'transfer') {
         const transfer = transferById.get(previous.ref);
         assert(transfer.to === stage.entryNode, `transfer "${transfer.id}" must end at stage "${stage.id}".entryNode`);
-        assert(parseClock(transfer.arrive, `${transfer.id}.arrive`) === parseClock(stage.startAt, `${stage.id}.startAt`),
+        assert(absoluteClock(transferDayAt(index - 1), transfer.arrive, `${transfer.id}.arrive`)
+          === absoluteClock(stageDayNumber(stage), stage.startAt, `${stage.id}.startAt`),
           `stage "${stage.id}".startAt must equal arrival of transfer "${transfer.id}"`);
       }
       const next = journey[index + 1];
       if (next?.type === 'transfer') {
+        assert(transferById.has(next.ref), `journey[${index + 1}] references unknown transfer "${next.ref}"`);
         const transfer = transferById.get(next.ref);
         const departureNode = stage.exitNode ?? stage.endPlaceId;
         assert(departureNode !== undefined, `stage "${stage.id}" has a following transfer but neither exitNode nor endPlaceId`);
         assert(transfer.from === departureNode, `transfer "${transfer.id}" must start at stage "${stage.id}"'s exit/end node`);
-        assert(parseClock(transfer.depart, `${transfer.id}.depart`) >= parseClock(stage.startAt, `${stage.id}.startAt`),
+        assert(absoluteClock(transferDayAt(index + 1), transfer.depart, `${transfer.id}.depart`)
+          >= absoluteClock(stageDayNumber(stage), stage.startAt, `${stage.id}.startAt`),
           `transfer "${transfer.id}" cannot depart before its stage starts`);
       }
     } else {
@@ -479,29 +539,29 @@ function travelEvent(nodes, from, to, start, end, option, currency) {
   return event;
 }
 
-function visitWithinWindow(place, arrival, dateWeekday) {
+function visitWithinWindow(place, arrival, dateWeekday, dayOffset = 0) {
   const window = place.window;
   if (window?.closedWeekdays?.length && dateWeekday !== undefined && window.closedWeekdays.includes(dateWeekday)) {
     return { ok: false, reason: 'closed weekday' };
   }
   let start = arrival;
   if (window?.opens !== undefined) {
-    const opens = parseClock(window.opens, 'window.opens');
+    const opens = dayOffset + parseClock(window.opens, 'window.opens');
     if (Math.floor(start + 1e-9) < opens) start = opens;
   }
   if (window?.lastEntry !== undefined) {
-    const lastEntry = parseClock(window.lastEntry, 'window.lastEntry');
+    const lastEntry = dayOffset + parseClock(window.lastEntry, 'window.lastEntry');
     if (Math.floor(start + 1e-9) > lastEntry) return { ok: false, reason: 'last entry missed' };
   }
   const end = start + place.visitMinutes;
   if (window?.closes !== undefined) {
-    const closes = parseClock(window.closes, 'window.closes');
+    const closes = dayOffset + parseClock(window.closes, 'window.closes');
     if (Math.floor(end + 1e-9) > closes) return { ok: false, reason: 'closing time missed' };
   }
   return { ok: true, start, end };
 }
 
-function searchStage({ model, stage, variant, nodes, dateWeekday, deadline, travelOptions }) {
+function searchStage({ model, stage, variant, nodes, dateWeekday, dayOffset = 0, stageStart, deadline, travelOptions }) {
   const bestByCost = new Map();
   const budget = variant.maxLocalTransport ?? Infinity;
   const currency = model.pricing?.localCurrency ?? 'CNY';
@@ -510,7 +570,7 @@ function searchStage({ model, stage, variant, nodes, dateWeekday, deadline, trav
   const endPlace = stage.endPlaceId ? places[stage.endPlaceId] : undefined;
   const fixedIds = new Set([stage.entryPlaceId, stage.endPlaceId].filter(Boolean));
   const remaining = stage.places.filter((id) => !fixedIds.has(id));
-  const startAt = parseClock(stage.startAt, 'stage.startAt');
+  const startAt = stageStart ?? parseClock(stage.startAt, 'stage.startAt');
   const deadlineFloor = deadline?.deadlineFloor;
   const overDeadline = (time) => deadlineFloor !== undefined && Math.floor(time + 1e-9) > deadlineFloor;
 
@@ -567,7 +627,7 @@ function searchStage({ model, stage, variant, nodes, dateWeekday, deadline, trav
     if (cost > budget) return;
     const arrival = previousTime + option.minutes;
     if (overDeadline(arrival)) return;
-    const visit = visitWithinWindow(place, arrival, dateWeekday);
+    const visit = visitWithinWindow(place, arrival, dateWeekday, dayOffset);
     if (!visit.ok) return;
     if (overDeadline(visit.end)) return;
     const leg = travelEvent(nodes, previousNode, placeId, previousTime, arrival, option, currency);
@@ -619,7 +679,7 @@ function searchStage({ model, stage, variant, nodes, dateWeekday, deadline, trav
     let currentNode = stage.entryNode;
     let currentTime = startAt;
     if (entryPlace) {
-      const visit = visitWithinWindow(entryPlace, startAt, dateWeekday);
+      const visit = visitWithinWindow(entryPlace, startAt, dateWeekday, dayOffset);
       if (!visit.ok) return;
       initial = {
         ...initial,
@@ -654,52 +714,44 @@ function selectRecommendedVariant(variants, feasibleVariants) {
 
 export function solveModel(model, options = {}) {
   validateRouteModel(model);
+  const dateText = options.date !== undefined ? options.date : model.date;
+  if (dateText !== undefined) {
+    assert(validIsoDate(dateText), 'options.date must be a valid calendar date (YYYY-MM-DD)');
+  }
+  const hasClosedWeekdays = Object.values(model.places).some((place) => place.window?.closedWeekdays?.length);
+  assert(dateText !== undefined || !hasClosedWeekdays,
+    'route date is required to check closedWeekdays; pass options.date or set routeModel.date');
   const nodes = buildNodeCatalog(model);
   const index = matrixIndex(model);
   const modelTransferById = new Map((model.transfers ?? []).map((transfer) => [transfer.id, transfer]));
   const modelStageById = new Map(model.stages.map((stage) => [stage.id, stage]));
   const journey = model.journey;
   const stageTiming = new Map(model.stages.map((stage) => {
-    const day = stage.day ?? 1;
-    const date = dateForDay(options.date, day);
-    return [stage.id, { day, date, weekday: dayOfWeek(date) }];
+    const day = stageDayNumber(stage);
+    const date = dateForDay(dateText, day);
+    const dayOffset = (day - 1) * 1440;
+    return [stage.id, {
+      day,
+      date,
+      weekday: dayOfWeek(date),
+      dayOffset,
+      startAbsolute: dayOffset + parseClock(stage.startAt, `${stage.id}.startAt`),
+    }];
   }));
   const stageDays = journey.filter((item) => item.type === 'stage').map((item) => stageTiming.get(item.ref).day);
   const firstStageDay = stageDays[0] ?? 1;
   const lastStageDay = stageDays[stageDays.length - 1] ?? 1;
   const attachDay = (event, fallbackDay) => {
     const day = Number.isInteger(event.day) ? event.day : fallbackDay;
-    const date = dateForDay(options.date, day);
+    const date = dateForDay(dateText, day);
     return { ...event, day, ...(date ? { date } : {}) };
   };
   const transferDays = new Map();
   journey.forEach((item, indexInJourney) => {
     if (item.type !== 'transfer') return;
-    const transfer = modelTransferById.get(item.ref);
-    if (Number.isInteger(transfer.day)) {
-      transferDays.set(indexInJourney, transfer.day);
-      return;
-    }
-    let previousDay;
-    let nextDay;
-    for (let indexBefore = indexInJourney - 1; indexBefore >= 0; indexBefore -= 1) {
-      if (journey[indexBefore].type === 'stage') {
-        previousDay = stageTiming.get(journey[indexBefore].ref).day;
-        break;
-      }
-    }
-    for (let indexAfter = indexInJourney + 1; indexAfter < journey.length; indexAfter += 1) {
-      if (journey[indexAfter].type === 'stage') {
-        nextDay = stageTiming.get(journey[indexAfter].ref).day;
-        break;
-      }
-    }
     // A transfer between different days belongs to the day it leads into; a
     // same-day transfer stays on that day. Set transfer.day to override.
-    const day = previousDay !== undefined && nextDay !== undefined
-      ? (previousDay === nextDay ? previousDay : nextDay)
-      : (nextDay ?? previousDay ?? 1);
-    transferDays.set(indexInJourney, day);
+    transferDays.set(indexInJourney, resolvedTransferDay(journey, indexInJourney, modelTransferById, modelStageById));
   });
   const stageDeadlines = new Map();
   for (let indexInJourney = 0; indexInJourney < journey.length; indexInJourney += 1) {
@@ -707,7 +759,11 @@ export function solveModel(model, options = {}) {
     if (item.type !== 'stage') continue;
     const next = journey[indexInJourney + 1];
     if (next?.type === 'transfer') {
-      stageDeadlines.set(item.ref, { transferId: next.ref, deadlineFloor: parseClock(modelTransferById.get(next.ref).depart, 'transfer.depart') });
+      const transfer = modelTransferById.get(next.ref);
+      stageDeadlines.set(item.ref, {
+        transferId: next.ref,
+        deadlineFloor: absoluteClock(transferDays.get(indexInJourney + 1), transfer.depart, 'transfer.depart'),
+      });
     }
   }
 
@@ -723,6 +779,8 @@ export function solveModel(model, options = {}) {
         variant,
         nodes,
         dateWeekday: timing.weekday,
+        dayOffset: timing.dayOffset,
+        stageStart: timing.startAbsolute,
         deadline: stageDeadlines.get(stage.id),
         travelOptions,
       });
@@ -901,15 +959,40 @@ function planningTimeRange(value) {
     times.push(Number(match[1]) * 60 + Number(match[2]));
   }
   if (!times.length) return undefined;
-  return { start: times[0], end: times[times.length - 1] };
+  const start = times[0];
+  const end = times[times.length - 1];
+  return { start, end, overnight: end < start };
 }
 
 function normalizePlanningName(value) {
   return String(value ?? '').replace(/\s+/g, '').toLowerCase();
 }
 
-function requirementTerms(value) {
-  return planningText(value).split(/[、,，;；\n]+/).map((item) => item.trim()).filter(Boolean);
+function requirementTerms(value, protectedNames = []) {
+  const text = planningText(value);
+  if (!text) return [];
+  const replacements = [];
+  let working = text;
+  const names = [...new Set(protectedNames.map((name) => planningText(name)).filter(Boolean))]
+    .sort((left, right) => right.length - left.length);
+  for (const name of names) {
+    if (!working.includes(name)) continue;
+    const token = `\uE000${replacements.length}\uE001`;
+    replacements.push(name);
+    working = working.split(name).join(token);
+  }
+  const restore = (item) => {
+    let restored = item.trim();
+    for (let index = 0; index < replacements.length; index += 1) {
+      restored = restored.split(`\uE000${index}\uE001`).join(replacements[index]);
+    }
+    return restored;
+  };
+  return working
+    .split(/[、,，;；\n]+|以及|还有|和|与|及|跟|&|＋|\+/)
+    .flatMap((part) => part.split(/\s+and\s+/i))
+    .map(restore)
+    .filter(Boolean);
 }
 
 function termMatchesNames(term, names) {
@@ -918,28 +1001,35 @@ function termMatchesNames(term, names) {
   return names.some((name) => name.includes(needle) || needle.includes(name));
 }
 
+function magnitudeMultiplier(value) {
+  if (value === '万') return 10000;
+  if (value === '千') return 1000;
+  if (value === '百') return 100;
+  return 1;
+}
+
 function parsePlanningBudget(value) {
   const text = planningText(value);
   if (!text) return null;
-  if (/(美元|美金|USD|日元|JPY|欧元|EUR|港币|HKD|澳门元|MOP|台币|TWD)/i.test(text)) {
+  if (/(美元|美金|USD|日元|JPY|欧元|EUR|港币|港元|HKD|澳门元|澳门币|澳門幣|MOP|台币|新台币|TWD|韩元|KRW|英镑|GBP|葡币|€|\$|£|円|원)/i.test(text)) {
     return { ok: false, reason: '预算使用了非人民币币种，本地费用核对只按人民币估算' };
   }
   if (/(不含|除去|扣除|另算|不计算)/.test(text)) {
     return { ok: false, reason: '预算描述含排除项（如不含大交通），无法直接与方案总价比较' };
   }
-  const prefix = text.match(/(?:¥|￥|CNY|RMB|人民币)\s*(\d[\d,]*(?:\.\d+)?)\s*(万)?/i);
-  const suffix = text.match(/(\d[\d,]*(?:\.\d+)?)\s*(万)?\s*(?:元|块|CNY|RMB|人民币)/i);
+  const prefix = text.match(/(?:¥|￥|CNY|RMB|人民币)\s*(\d[\d,]*(?:\.\d+)?)\s*(万|千|百)?/i);
+  const suffix = text.match(/(\d[\d,]*(?:\.\d+)?)\s*(万|千|百)?\s*(?:元|块|CNY|RMB|人民币)/i);
   let amount;
   const match = prefix || suffix;
   if (match) {
-    amount = Number(match[1].replaceAll(',', ''));
-    if (match[2]) amount *= 10000;
+    amount = Number(match[1].replaceAll(',', '')) * magnitudeMultiplier(match[2]);
   } else {
-    const numbers = [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((item) => Number(item[0].replaceAll(',', '')));
+    const numbers = [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)];
     if (numbers.length !== 1) {
       return { ok: false, reason: '无法唯一识别预算金额，请写成“5000 元”或“人均 1000 元”' };
     }
-    [amount] = numbers;
+    const single = text.match(/(\d[\d,]*(?:\.\d+)?)\s*(万|千|百)?/);
+    amount = Number(single[1].replaceAll(',', '')) * magnitudeMultiplier(single[2]);
   }
   if (!Number.isFinite(amount) || amount < 0) return { ok: false, reason: '预算金额不是有效数字' };
   const perPerson = /(人均|每人|每个人|每位|\/人|一人)/.test(text);
@@ -949,18 +1039,29 @@ function parsePlanningBudget(value) {
 function parsePlanningWalkLimit(value) {
   const text = planningText(value);
   if (!text) return null;
-  const matches = [...text.matchAll(/\d+(?:\.\d+)?\s*(?:万)?\s*(?:公里|km|千米|步)/gi)];
-  if (matches.length > 1 && /(每天|每日)/.test(text) && /(总|全程)/.test(text)) {
+  const daily = /(每天|每日|一天|日均)/.test(text);
+  const total = /(全程|总共|合计|全部行程|整个行程|整趟|一趟|总)/.test(text);
+  if (daily && total) {
     return { ok: false, reason: '同时出现每天与全程步行限制，无法确定按天还是按全程核对' };
   }
-  const match = text.match(/(\d+(?:\.\d+)?)\s*(万)?\s*(公里|km|千米|步)/i);
-  if (!match) return { ok: false, reason: '无法识别步行上限，请写成“8 公里”或“10000 步”' };
-  let amount = Number(match[1]);
-  if (match[2]) amount *= 10000;
-  const unit = match[3].toLowerCase();
-  if (!Number.isFinite(amount) || amount < 0) return { ok: false, reason: '步行上限不是有效数字' };
-  if (unit === '步') return { ok: true, km: amount * 0.7 / 1000, source: `${Math.round(amount)} 步` };
-  return { ok: true, km: amount, source: `${amount} 公里` };
+  const matches = [...text.matchAll(/(\d+(?:\.\d+)?)\s*(万)?\s*(公里|km|千米|步)/gi)];
+  if (!matches.length) return { ok: false, reason: '无法识别步行上限，请写成“8 公里”或“10000 步”' };
+  const limits = [];
+  for (const match of matches) {
+    let amount = Number(match[1]);
+    if (match[2]) amount *= 10000;
+    if (!Number.isFinite(amount) || amount < 0) return { ok: false, reason: '步行上限不是有效数字' };
+    const unit = match[3].toLowerCase();
+    limits.push(unit === '步'
+      ? { kind: 'steps', steps: amount, source: `${Math.round(amount)} 步` }
+      : { kind: 'distance', km: amount, source: `${amount} 公里` });
+  }
+  return {
+    ok: true,
+    scope: total ? 'total' : 'daily',
+    limits,
+    source: limits.map((limit) => limit.source).join('、'),
+  };
 }
 
 function auditSummary(checks, manual, advisory, planId, date) {
@@ -1033,10 +1134,11 @@ export function auditPlanAgainstPlanning(plan, trip) {
           issues.push(`第 ${day} 天「${event.title || '未命名事件'}」的时间无法解析`);
           continue;
         }
-        const actual = mode === 'start' ? range.start : range.end;
+        const actual = mode === 'start' ? range.start : range.end + (range.overnight ? 1440 : 0);
         const violates = mode === 'start' ? actual < limit : actual > limit;
         if (violates) {
-          issues.push(`第 ${day} 天「${event.title || '未命名事件'}」${formatClock(actual)} ${mode === 'start' ? '早于' : '晚于'} ${formatClock(limit)}`);
+          const actualLabel = `${mode === 'end' && range.overnight ? '次日 ' : ''}${formatClock(actual)}`;
+          issues.push(`第 ${day} 天「${event.title || '未命名事件'}」${actualLabel} ${mode === 'start' ? '早于' : '晚于'} ${formatClock(limit)}`);
         }
       }
     }
@@ -1071,11 +1173,23 @@ export function auditPlanAgainstPlanning(plan, trip) {
     else if (!dayOneStages.length) add('arrival', '到达时间', 'unverified', '模型没有第 1 天阶段');
     else {
       const stageStarts = dayOneStages.map((stage) => parseClock(stage.startAt, `${stage.id}.startAt`));
-      const earliest = Math.min(...stageStarts);
+      const eventStarts = [];
+      let unparsedEvents = 0;
+      for (const event of dayGroups.get(1) ?? []) {
+        const range = planningTimeRange(event.time);
+        if (!range) {
+          unparsedEvents += 1;
+          continue;
+        }
+        eventStarts.push(range.start);
+      }
+      const earliest = Math.min(...stageStarts, ...eventStarts);
       if (earliest < arrival) {
-        add('arrival', '到达时间', 'fail', `第 1 天最早阶段 ${formatClock(earliest)} 早于到达时间 ${formatClock(arrival)}`);
+        add('arrival', '到达时间', 'fail', `第 1 天最早安排 ${formatClock(earliest)} 早于到达时间 ${formatClock(arrival)}`);
+      } else if (unparsedEvents) {
+        add('arrival', '到达时间', 'unverified', `第 1 天有 ${unparsedEvents} 个行程事件的时间无法解析，不能确认不早于到达时间 ${formatClock(arrival)}`);
       } else {
-        add('arrival', '到达时间', 'pass', `第 1 天最早阶段 ${formatClock(earliest)} 不早于到达时间 ${formatClock(arrival)}`);
+        add('arrival', '到达时间', 'pass', `第 1 天最早安排 ${formatClock(earliest)} 不早于到达时间 ${formatClock(arrival)}`);
       }
     }
   }
@@ -1084,13 +1198,26 @@ export function auditPlanAgainstPlanning(plan, trip) {
   if (returnText) {
     const returnBy = /(次日|第二天|凌晨|跨夜)/.test(returnText) ? undefined : planningClock(returnText);
     const lastDay = Math.max(plannedDays, ...stageDays.filter(Number.isInteger));
-    const ranges = (dayGroups.get(lastDay) ?? []).map((event) => planningTimeRange(event.time)).filter(Boolean);
+    const lastDayEvents = dayGroups.get(lastDay) ?? [];
+    const ranges = [];
+    let unparsedEvents = 0;
+    for (const event of lastDayEvents) {
+      const range = planningTimeRange(event.time);
+      if (!range) {
+        unparsedEvents += 1;
+        continue;
+      }
+      ranges.push({ ...range, endAbsolute: range.end + (range.overnight ? 1440 : 0) });
+    }
     if (returnBy === undefined) add('returnBy', '返程 / 最晚结束', 'unverified', '未写明可直接核对的当天 HH:MM 结束时间');
-    else if (!ranges.length) add('returnBy', '返程 / 最晚结束', 'unverified', '最后一天没有可核对时间的行程事件');
+    else if (!lastDayEvents.length) add('returnBy', '返程 / 最晚结束', 'unverified', '最后一天没有可核对时间的行程事件');
+    else if (!ranges.length) add('returnBy', '返程 / 最晚结束', 'unverified', `最后一天有 ${unparsedEvents} 个行程事件的时间无法解析`);
     else {
-      const latest = Math.max(...ranges.map((range) => range.end));
+      const latest = Math.max(...ranges.map((range) => range.endAbsolute));
       if (latest > returnBy) {
-        add('returnBy', '返程 / 最晚结束', 'fail', `最后一天最晚事件结束 ${formatClock(latest)} 晚于限制 ${formatClock(returnBy)}`);
+        add('returnBy', '返程 / 最晚结束', 'fail', `最后一天最晚事件结束 ${latest >= 1440 ? '次日 ' : ''}${formatClock(latest)} 晚于限制 ${formatClock(returnBy)}`);
+      } else if (unparsedEvents) {
+        add('returnBy', '返程 / 最晚结束', 'unverified', `最后一天有 ${unparsedEvents} 个行程事件的时间无法解析，不能确认不超过 ${formatClock(returnBy)}`);
       } else {
         add('returnBy', '返程 / 最晚结束', 'pass', `最后一天最晚事件结束 ${formatClock(latest)} 不晚于 ${formatClock(returnBy)}（仅核对已列事件）`);
       }
@@ -1125,13 +1252,16 @@ export function auditPlanAgainstPlanning(plan, trip) {
 
   const walkLimit = parsePlanningWalkLimit(planning.walkLimit);
   if (walkLimit) {
-    if (!walkLimit.ok) add('walkLimit', '每天步行上限', 'unverified', walkLimit.reason);
+    const walkLabel = walkLimit.scope === 'total' ? '全程步行上限' : walkLimit.scope === 'daily' ? '每天步行上限' : '步行上限';
+    if (!walkLimit.ok) add('walkLimit', walkLabel, 'unverified', walkLimit.reason);
     else {
       const stepsByDay = new Map();
+      let totalSteps = 0;
       for (const event of events) {
         if (!Number.isInteger(event?.day)) continue;
         const steps = Number(event.stepsFromPrev) || 0;
         stepsByDay.set(event.day, (stepsByDay.get(event.day) ?? 0) + steps);
+        totalSteps += steps;
       }
       let worstDay = 1;
       let worstSteps = 0;
@@ -1142,23 +1272,50 @@ export function auditPlanAgainstPlanning(plan, trip) {
           worstDay = day;
         }
       }
-      const worstKm = worstSteps * 0.7 / 1000;
-      const detail = `最高第 ${worstDay} 天约 ${worstSteps.toLocaleString('zh-CN')} 步（按每步 0.7 米约 ${worstKm.toFixed(1)} 公里，上限 ${walkLimit.source}）`;
-      if (worstKm > walkLimit.km + 1e-9) add('walkLimit', '每天步行上限', 'fail', `${detail}，超过上限`);
-      else add('walkLimit', '每天步行上限', 'pass', detail);
+      const actualSteps = walkLimit.scope === 'total' ? totalSteps : worstSteps;
+      const needsDistance = walkLimit.limits.some((limit) => limit.kind === 'distance');
+      const rawStepMeters = model.stepMeters;
+      const stepMetersValid = rawStepMeters === undefined
+        || (typeof rawStepMeters === 'number' && Number.isFinite(rawStepMeters) && rawStepMeters > 0);
+      if (needsDistance && !stepMetersValid) {
+        add('walkLimit', walkLabel, 'unverified', '路线模型的 stepMeters 无效，无法把步数换算为公里');
+      } else {
+        const stepMeters = stepMetersValid ? (rawStepMeters === undefined ? 0.7 : rawStepMeters) : 0.7;
+        const km = actualSteps * stepMeters / 1000;
+        const stepMetersNote = rawStepMeters === undefined ? '按默认每步 0.7 米' : `按每步 ${rawStepMeters} 米`;
+        const scopeDetail = walkLimit.scope === 'total'
+          ? `全程约 ${formatInteger(actualSteps)} 步`
+          : `最高第 ${worstDay} 天约 ${formatInteger(actualSteps)} 步`;
+        const detail = stepMetersValid
+          ? `${scopeDetail}（${stepMetersNote}约 ${km.toFixed(1)} 公里，上限 ${walkLimit.source}）`
+          : `${scopeDetail}（上限 ${walkLimit.source}）`;
+        const failures = [];
+        for (const limit of walkLimit.limits) {
+          if (limit.kind === 'steps') {
+            if (actualSteps > limit.steps + 1e-9) {
+              failures.push(`${formatInteger(actualSteps)} 步超过 ${formatInteger(limit.steps)} 步`);
+            }
+          } else if (km > limit.km + 1e-9) {
+            failures.push(`约 ${km.toFixed(1)} 公里超过 ${limit.km} 公里`);
+          }
+        }
+        if (failures.length) add('walkLimit', walkLabel, 'fail', `${detail}，${failures.join('；')}`);
+        else add('walkLimit', walkLabel, 'pass', detail);
+      }
     }
   }
 
   const visitedIds = new Set(stages.flatMap((stage) => Array.isArray(stage.places) ? stage.places : []));
   const visitedNames = [...visitedIds].map((id) => normalizePlanningName(places[id]?.name)).filter(Boolean);
-  const mustSeeTerms = requirementTerms(planning.mustSee);
+  const protectedPlaceNames = Object.values(places).map((place) => place?.name).filter(Boolean);
+  const mustSeeTerms = requirementTerms(planning.mustSee, protectedPlaceNames);
   if (mustSeeTerms.length) {
     const unmatched = mustSeeTerms.filter((term) => !termMatchesNames(term, visitedNames));
     if (unmatched.length) add('mustSee', '必去 / 必做', 'unverified', `未能在已安排地点名称中对应：${unmatched.slice(0, 6).join('、')}`);
     else add('mustSee', '必去 / 必做', 'pass', `必去 / 必做项均按名称匹配到已安排地点：${mustSeeTerms.join('、')}`);
   }
 
-  const mustAvoidTerms = requirementTerms(planning.mustAvoid);
+  const mustAvoidTerms = requirementTerms(planning.mustAvoid, protectedPlaceNames);
   if (mustAvoidTerms.length) {
     const conflicts = mustAvoidTerms.filter((term) => termMatchesNames(term, visitedNames));
     if (conflicts.length) add('mustAvoid', '避开项', 'fail', `已安排地点与避开项名称冲突：${conflicts.join('、')}`);

@@ -8,10 +8,10 @@
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <!-- 发布静态资源时同步更新 ?v=...，避免 GitHub Pages 的缓存继续返回旧文件。 -->
-  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20261230-2330">
-  <link rel="stylesheet" href="./assets/base.css?v=20261230-2330">
-  <link rel="stylesheet" href="./assets/site.css?v=20261230-2330">
-  <link rel="stylesheet" href="./assets/chat.css?v=20261230-2330">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20261231-1035">
+  <link rel="stylesheet" href="./assets/base.css?v=20261231-1035">
+  <link rel="stylesheet" href="./assets/site.css?v=20261231-1035">
+  <link rel="stylesheet" href="./assets/chat.css?v=20261231-1035">
 </head>
 <body>
   <div id="app">
@@ -143,7 +143,7 @@
           <input id="model-remember" name="rememberKey" type="checkbox" checked>
           <span>在此浏览器记住 API Key（下次打开可直接使用）</span>
         </label>
-        <p class="model-security">API Key 只保存在当前浏览器，不会发送到本站服务器，也不会写入行程导出文件；模型请求会从浏览器直接发往你填写的 Base URL。本页脚本和浏览器扩展理论上可以读取本机保存的密钥，请使用限额、可随时撤销的 Key，并避免在共享电脑上勾选「记住」。浏览器直连还要求服务商允许跨域（CORS）；「测试连接」会发送一条极小的真实请求，可能产生少量模型费用。</p>
+        <p class="model-security">API Key 只保存在当前浏览器，不会写入页面代码或行程导出文件。模型请求会从浏览器发往你填写的 Base URL；使用「内置中转」预设时，请求会经该中转转发给 MintCN。本页脚本和浏览器扩展理论上可以读取本机保存的密钥，请使用限额、可随时撤销的 Key，并避免在共享电脑上勾选「记住」。浏览器直连还要求服务商允许跨域（CORS）；「测试连接」会发送一条极小的真实请求，可能产生少量模型费用。</p>
         <p id="model-status" class="model-status" role="status" aria-live="polite"></p>
         <div class="sheet-actions model-actions">
           <button type="button" class="web-btn" id="model-clear-btn">清除配置</button>
@@ -158,7 +158,7 @@
   </dialog>
 
   <noscript>这个页面需要 JavaScript 来显示行程、运行求解器并连接模型。</noscript>
-  <script type="module" src="./assets/app.js?v=20261230-2330"></script>
+  <script type="module" src="./assets/app.js?v=20261231-1035"></script>
   <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes"}</script>
 </body>
 </html>

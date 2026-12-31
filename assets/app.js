@@ -10,7 +10,7 @@ import {
   providerById,
   requiresApiKey,
   testModelConnection,
-} from './models.js';
+} from './models.js?v=20261231-1035';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const DEFAULT_REPO = 'https://github.com/zhangxw374/travel-tool-notes';
@@ -669,7 +669,10 @@ function aiDisplayInfo() {
 function renderDisclaimer(info) {
   const repo = `<a href="${esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>`;
   if (info.ready) {
-    return `AI 回复由 ${esc(info.label)} 生成，可能出错；请求会发送给该服务商。${repo} · 密钥仅保存在本机浏览器。`;
+    const route = info.provider?.id === 'macaron-mintcn'
+      ? '请求会经内置中转发送给 MintCN'
+      : '请求会发送给该服务商';
+    return `AI 回复由 ${esc(info.label)} 生成，可能出错；${route}。${repo} · 密钥仅保存在本机浏览器。`;
   }
   if (info.reason === 'key') {
     return `模型接口已保存，但缺少 API Key；点击「模型」补齐。${repo} · 行程数据仍只保存在本机。`;

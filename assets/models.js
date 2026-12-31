@@ -11,6 +11,16 @@ export const PROTOCOLS = [
 // provider with a list endpoint can refresh them from the account itself.
 export const PROVIDERS = [
   {
+    id: 'macaron-mintcn',
+    label: 'Macaron / MintCN（内置中转）',
+    shortLabel: 'Macaron',
+    group: '内置中转',
+    protocol: 'openai',
+    baseUrl: 'https://preview-1723e70eb5eef967.up.railway.app/v1',
+    defaultModel: 'macaron-v1.1-venti',
+    hint: '通过内置中转访问 MintCN，解决官方接口的浏览器跨域限制；API Key 仍填你在 mintcn.macaron.xin 创建的 sk- Key。',
+  },
+  {
     id: 'deepseek',
     label: 'DeepSeek',
     shortLabel: 'DeepSeek',

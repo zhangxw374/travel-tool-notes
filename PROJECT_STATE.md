@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：让用户每次打开网页以及每次点击「新建旅行」时，都先进入一个空白的「新对话」；只有点击「填写旅行条件」或「编辑条件」才打开条件表单。
-- 当前交付状态：页面打开始终显示新对话、新建旅行进入空白新对话、空白对话的原生条件填写、自动同步隔离和既有行程保留已完成本地实现与测试，待提交发布。此前的完整规划流程、条件核对、多日日期、桌面适配、GitHub OAuth 和云同步保持已上线。真实 GitHub 设备码授权仍需用户回来完成。
+- 当前交付状态：页面打开始终显示新对话、新建旅行进入空白新对话、空白对话的原生条件填写、自动同步隔离和既有行程保留已上线并核对线上资源；功能提交为 `210c281`。此前的完整规划流程、条件核对、多日日期、桌面适配、GitHub OAuth 和云同步保持已上线。真实 GitHub 设备码授权仍需用户回来完成。
 - 验收标准：有或没有本机历史行程时，打开网页当前页都是空白「新对话」，已有行程仍保留在侧栏；点击「新建旅行」或输入 `新建旅行` 都进入新的空白新对话且不弹表单；点击「填写旅行条件」才打开 NEW TRIP 条件表单，填写后占位对话转换为正式行程；重复刷新不堆积空白占位；空白占位不进入云端同步。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、独立邮箱/密码账号、通用街道底图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
@@ -13,8 +13,8 @@
 ## 2. 项目与基线
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 当前已发布 `4b8a3c0`，包含自动同步、地图/链接、GitHub 登录、新建条件、多日日期/条件编辑、条件核对闭环、首次启动新对话、桌面适配及其交接状态。
-- 基准提交 / 当前功能提交：上一阶段 `4b8a3c0 Record desktop layout verification and first-launch state`；本轮“打开和新建都进入空白新对话”待提交。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已发布 `210c281`，包含自动同步、地图/链接、GitHub 登录、新建条件、多日日期/条件编辑、条件核对闭环、首次启动新对话、桌面适配及“打开和新建都进入空白新对话”。
+- 基准提交 / 当前功能提交：上一阶段 `4b8a3c0 Record desktop layout verification and first-launch state`；本轮 `210c281 Open blank new conversations on load and new-trip actions`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 包含确定性求解器和条件核对器；`assets/sync.js` 使用 Web Crypto 与 GitHub Gist API；`relay/server.mjs` 为 Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
 - 安装 / 测试 / 构建 / Lint 命令：无构建步骤；`node --check assets/app.js assets/planner.js assets/models.js assets/sync.js relay/server.mjs`；浏览器 QA 使用 Playwright MCP；临时 Node/Playwright 脚本测试求解器、条件核对、同步过滤、合并和加密客户端。
@@ -25,14 +25,14 @@
 
 - 方案：初始化和每次进入页面时由 `ensureFreshConversation()` 复用或创建 `placeholder: true` 的空白 Trip 并选中；侧栏和快捷栏的「新建旅行」、本地指令都调用 `startNewConversation()`。条件表单仅由 `openEditTripDialog()` 从「填写旅行条件/编辑条件」打开，空白 Trip 保存时转为正式行程。`withoutFreshConversations()` 让自动/手动同步忽略空白占位；云端合并应用 `applyCloudMergedWorkspace()` 时保留当前空白对话。
 - 已完成：启动选择逻辑、新建按钮与命令、表单标题和按钮动态文案、条件创建提示、拾取原有行程、同步上传/拉取/自动合并过滤、空白占位保留、回归测试与文档。
-- 进行中：提交并发布本轮“新建/打开都进入空白新对话”的交互，核对线上资源。
+- 进行中：无。本轮“新建/打开都进入空白新对话”的交互已提交、发布并核对线上资源。
 - 下一步（1–3 个具体动作）：用户刷新或重新打开网页、点「新建旅行」和「填写旅行条件」确认；后续可考虑给首次发出的对话自动生成标题，避免多条对话长期同名「新对话」。
 
 ## 4. 改动范围
 
 - 修改文件：`assets/app.js`、`index.html`、`README.md`、`PROJECT_STATE.md`。
 - 新增文件：无。
-- 未提交 / 未合并内容：本轮新对话交互、文档和资源版本待提交。
+- 未提交 / 未合并内容：功能、文档和资源版本已提交并同步到 `gh-pages`；当前只有本交接状态文件的发布核对更新待提交。
 - 其他未完成改动：Railway VM 上的 `/app/server.mjs` 已更新并重启，包含 GitHub 设备码代理；`projects/travel-planner-relay` 已同步源码。
 
 ## 5. 验证证据
@@ -48,7 +48,8 @@
 | 损坏数据回退 | 写入非法 JSON 后刷新 | 通过 | 显示新的空白对话并发出读取失败提示；不加载澳门示例，不自动弹表单 |
 | 同步隔离 | Playwright 拦截 `api.github.com` 模拟 Gist，使用加密工作区触发自动同步 | 通过 | 远端合并后页面仍选「新对话」；捕获的 PATCH 备份解密后有 3 趟正式 Trip，`uploadedHasPlaceholder=false`；本机仍保留唯一的空白占位，云端备份不含它 |
 | 之前主流程回归 | 之前 Playwright/Node 测试 | 通过 | 条件表单、手动编辑、AI `create_trip`/`update_trip`、多日日期、条件核对与人工确认、OAuth UI、Gist 自动同步、把路线模型交给本地求解器、地图/证据/缺口和单步撤销 |
-| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 未验证 | 待本轮提交后核对 `20261231-1625` 资源版本与本地哈希 |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 索引 5 处 `v=20261231-1625`；`index.html`、`app.js` 线上哈希与本地一致；“新建旅行进入空白对话”的文案和 `ensureFreshConversation()` 等标记已出现 |
+| 线上冒烟 | `web-smoke https://zhangxw374.github.io/travel-tool-notes/ --browsers=chrome,webkit --views=desktop,mobile` | 通过 | 四个组合均 HTTP 200，标题「新对话 · 行旅 · 工具手记」，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
 

@@ -559,6 +559,23 @@ body {
   text-underline-offset: 2px;
 }
 
+.tp-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.tp-empty-guide .tp-empty-actions {
+  justify-content: center;
+}
+
+.tp-empty-actions .web-btn {
+  padding: 7px 11px;
+  font-size: 11px;
+}
+
 .chat-user-bubble .chat-text {
   font-size: 14px;
   line-height: 1.75;

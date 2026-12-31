@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1330';
+} from './models.js?v=20261231-1340';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,7 +24,7 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1330';
+} from './sync.js?v=20261231-1340';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -757,16 +757,35 @@ function renderConversationList() {
     .join('');
 }
 
+function renderPlanStartActions() {
+  const ai = aiDisplayInfo();
+  const toolsEnabled = aiConfig?.toolsEnabled !== false;
+  const aiAction = ai.ready && toolsEnabled
+    ? `<button type="button" class="web-btn web-btn-primary" data-action="quick-command" data-command="请根据当前行程的条件，生成一个能通过本地校验的最简单 routeModel，并运行本地求解器求解。">让 AI 生成路线并求解</button>`
+    : ai.ready
+      ? '<button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button>'
+      : '<button type="button" class="web-btn" data-action="model-settings">配置 AI 模型</button>';
+  return `<div class="tp-empty-actions">${aiAction}<button type="button" class="web-btn" data-action="import">导入 routeModel</button></div>`;
+}
+
 function renderPlans(trip, macau) {
   if (!Array.isArray(trip.plans) || trip.plans.length === 0) {
-    const message = !trip.routeModel
-      ? '这趟旅行目前只有基本条件。可以通过「导入」附上包含 routeModel 的 JSON，或配置支持工具调用的模型后直接让 AI 生成路线模型；再输入「重新求解」。'
-      : '路线模型已经载入，但还没有方案。在下方输入「重新求解」即可生成可行路线。';
+    if (!trip.routeModel) {
+      return `
+<section id="panel-plans" role="tabpanel" aria-label="方案">
+  <div class="tp-empty tp-empty-guide">
+    <strong>还没有路线模型</strong>
+    <p>这趟旅行目前只有基本条件。可以让 AI 根据这些条件生成路线模型并求解，也可以手动导入包含 routeModel 的 JSON。</p>
+    ${renderPlanStartActions()}
+  </div>
+</section>`;
+    }
     return `
 <section id="panel-plans" role="tabpanel" aria-label="方案">
   <div class="tp-empty tp-empty-guide">
     <strong>还没有方案</strong>
-    <p>${esc(message)}</p>
+    <p>路线模型已经载入，但还没有方案。运行求解器即可生成可行路线。</p>
+    <div class="tp-empty-actions"><button type="button" class="web-btn" data-action="quick-command" data-command="重新求解">运行求解器</button></div>
   </div>
 </section>`;
   }
@@ -1107,7 +1126,7 @@ function initialIntro(trip, hasPlans) {
   }
   if (hasPlans) return `当前模型已求解，共 ${trip.plans.length} 个方案。`;
   if (trip.routeModel) return '路线模型已经载入，但还没有求解结果。输入“重新求解”生成方案。';
-  return '这趟旅行目前只有基本条件，还没有可计算的路线模型。可以用“导入”附上 routeModel JSON；如果模型开启了工具调用，也可以直接让 AI 生成路线模型，再输入“重新求解”。';
+  return '这趟旅行目前只有基本条件，还没有可计算的路线模型。可以让 AI 根据当前条件生成路线模型并求解，也可以手动导入 routeModel JSON。';
 }
 
 function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) {
@@ -2353,6 +2372,7 @@ function render(scrollMode = 'preserve') {
   <div class="chat-avatar" aria-hidden="true">${COMPASS_MARK}</div>
   <div class="chat-assistant-body">
     <p class="chat-text">${esc(intro)}</p>
+    ${!hasArtifact ? renderPlanStartActions() : ''}
     ${lastAssistantIndex < 0 ? artifactHtml : ''}
   </div>
 </article>`;

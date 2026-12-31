@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：完成 GitHub OAuth 设备码登录和私有 Gist 自动双向同步。
-- 当前交付状态：自动双向同步、删除墓碑、冲突合并、地图视图、AI 回复链接化均已上线；GitHub OAuth 登录已接入（公开 Client ID 已配置，中转已部署设备码申请/轮询端点）。真实 GitHub 用户授权由用户回来完成；本机验证只到设备码申请阶段和模拟登录 UI。
+- 当前交付状态：自动双向同步、删除墓碑、冲突合并、地图视图、AI 回复链接化均已上线；GitHub OAuth 登录已接入（公开 Client ID 已配置，中转已部署设备码申请/轮询端点）。真实 GitHub 用户授权由用户回来完成；本机验证只到设备码申请阶段和模拟登录 UI。空白行程提示旁已增加「让 AI 生成路线并求解 / 配置 AI 模型 / 开启 AI 工具 / 导入 routeModel」操作入口。
 - 验收标准：用户打开同步对话框点击「使用 GitHub 登录」，在 GitHub 输入设备码后页面取得 Gist 权限 Token、显示 GitHub 用户名；之后可使用 Gist 同步并自动双向合并。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、Supabase 独立账号、通用街道底图地图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
@@ -24,13 +24,13 @@
 ## 3. 当前计划与进度
 
 - 方案：OAuth 使用 GitHub Device Flow；浏览器通过现有 Railway 中转申请设备码并轮询令牌；中转返回的 Token 只保存在浏览器，scope 为 `gist`；手动 Token 方式保留为回退。
-- 已完成：中转 `/api/github/device/start` 与 `/api/github/device/poll`；页面 GitHub 登录按钮、一次性设备码面板、自动轮询、登录状态/用户名显示、退出登录、Token 自动填入同步表单；同步配置和自动双向同步联动；文档和缓存版本更新。
+- 已完成：中转 `/api/github/device/start` 与 `/api/github/device/poll`；页面 GitHub 登录按钮、一次性设备码面板、自动轮询、登录状态/用户名显示、退出登录、Token 自动填入同步表单；同步配置和自动双向同步联动；空白行程的 AI 生成/配置/导入按钮；文档和缓存版本更新。
 - 进行中：用户回来点击「使用 GitHub 登录」完成真实授权；尚未用真实 GitHub 用户完成整个 OAuth 流程。
 - 下一步（1–3 个具体动作）：用户打开同步对话框登录；验证授权后 Token 可用于查找/创建 Gist；如 OAuth App 需要调整权限或 Device Flow 设置，根据 GitHub 返回修正。
 
 ## 4. 改动范围
 
-- 修改文件：`assets/app.js`、`assets/sync.js`、`assets/chat.css`、`index.html`、`relay/server.mjs`、`relay/README.md`、`README.md`、`PROJECT_STATE.md`。
+- 修改文件：`assets/app.js`、`assets/chat.css`、`index.html`、`README.md`、`PROJECT_STATE.md`（本轮空白行程入口）；此前 OAuth 相关文件已提交。
 - 新增文件：无。
 - 未提交 / 未合并内容：本状态文件将在功能提交后单独提交。
 - 其他未完成改动：Railway VM 上的 `/app/server.mjs` 已更新并重启，包含 GitHub 设备码代理；`projects/travel-planner-relay` 已同步源码。
@@ -46,7 +46,8 @@
 | 真实应用发起登录 | Playwright 在本地页面点击「使用 GitHub 登录」，经线上中转请求真实 Client ID | 通过 | 页面显示真实的 15 分钟设备码面板；随即关闭对话框，未输入设备码、未批准授权、未保存 Token |
 | 自动同步与合并 | 之前用模拟 Gist API 的 Playwright/Node 测试 | 通过 | 远端新增/删除、本机新增/删除、墓碑、对话合并和字段较新者优先均已验证 |
 | 地图与链接 | 之前 Playwright 地图标签与链接注入测试 | 通过 | 17 个标记、2 条阶段路线、3 段转场、图例；URL 链接化且中文标点不并入链接 |
-| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | `index.html`、`app.js`、`sync.js` 哈希一致；资源版本引用为 `20261231-1330`；中转 health 200 |
+| 空白行程入口 | Playwright 新建空白行程并切换模型配置 | 通过 | 未配置时显示「配置 AI 模型」+「导入 routeModel」；配置模拟模型并开启工具后显示「让 AI 生成路线并求解」；点击后发送规划请求并收到回复；关闭工具后显示「开启 AI 工具」 |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 资源版本引用为 `20261231-1340`；功能提交后核对页面状态 |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
 
@@ -74,7 +75,7 @@
 
 ## 9. 相关文档与链接
 
-- 线上预览：https://zhangxw374.github.io/travel-tool-notes/?refresh=6
+- 线上预览：https://zhangxw374.github.io/travel-tool-notes/?refresh=7
 - 仓库：https://github.com/zhangxw374/travel-tool-notes
 - GitHub OAuth App：https://github.com/settings/applications/new
 - GitHub OAuth 设备流文档：https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow

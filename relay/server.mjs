@@ -1,5 +1,6 @@
 // Railway-hosted CORS relay for the static travel planner.
-// It forwards only text-chat routes to MintCN and keeps no API keys.
+// It forwards chat routes to MintCN and proxies public search/weather/route lookups.
+// It keeps no API keys.
 import http from 'node:http';
 
 const UPSTREAM = process.env.RELAY_UPSTREAM || 'https://mintcn.macaron.xin';

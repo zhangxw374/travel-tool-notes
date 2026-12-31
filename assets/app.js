@@ -11,19 +11,20 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1240';
+} from './models.js?v=20261231-1330';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
   decryptWorkspace,
   encryptWorkspace,
   fetchSyncGist,
+  getGithubUser,
   listSyncGists,
   mergeWorkspaces,
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1240';
+} from './sync.js?v=20261231-1330';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -33,6 +34,7 @@ const config = (() => {
   try { return JSON.parse(configText); } catch { return {}; }
 })();
 const REPO_URL = config.repo || DEFAULT_REPO;
+const GITHUB_OAUTH_CLIENT_ID = String(config.githubOAuthClientId || '').trim();
 
 const app = document.getElementById('app');
 const newTripDialog = document.getElementById('new-trip-dialog');
@@ -66,6 +68,13 @@ const syncPullButton = document.getElementById('sync-pull-btn');
 const syncCancelPullButton = document.getElementById('sync-cancel-pull');
 const syncConfirmPullButton = document.getElementById('sync-confirm-pull');
 const syncToggleToken = document.getElementById('toggle-sync-token');
+const githubLoginButton = document.getElementById('github-login-btn');
+const githubLogoutButton = document.getElementById('github-logout-btn');
+const githubLoginState = document.getElementById('github-login-state');
+const githubDevicePanel = document.getElementById('github-device-panel');
+const githubDeviceCode = document.getElementById('github-device-code');
+const githubVerifyLink = document.getElementById('github-verify-link');
+const githubDeviceExpiry = document.getElementById('github-device-expiry');
 const modelDialog = document.getElementById('model-dialog');
 const modelForm = document.getElementById('model-form');
 const modelProvider = document.getElementById('model-provider');
@@ -134,6 +143,8 @@ let syncAutoTimer = null;
 let cloudPollTimer = null;
 let autoSyncBusy = false;
 let applyingCloudSync = false;
+let githubAuthTask = null;
+let githubLogin = null;
 const imageDrafts = new Map();
 let speechRecognition = null;
 let speechListeningTripId = null;
@@ -3323,8 +3334,191 @@ function validateSyncFields(config, { needPassphrase = true } = {}) {
   return '';
 }
 
+function setGithubLoginState(text = '', tone = 'info') {
+  githubLoginState.textContent = text;
+  githubLoginState.dataset.tone = tone;
+}
+
+function hideGithubDevicePanel() {
+  githubDevicePanel.hidden = true;
+  githubDeviceCode.textContent = '';
+  githubDeviceExpiry.textContent = '';
+}
+
+function updateGithubAuthUi() {
+  const busy = Boolean(githubAuthTask);
+  const configured = Boolean(GITHUB_OAUTH_CLIENT_ID);
+  githubLoginButton.hidden = !configured;
+  githubLoginButton.disabled = busy || !configured;
+  githubLoginButton.textContent = busy
+    ? '等待 GitHub 授权…'
+    : (githubLogin ? '重新登录 GitHub' : '使用 GitHub 登录');
+  githubLoginButton.title = configured
+    ? '通过 GitHub 设备码登录，获取 Gist 权限'
+    : '尚未配置 GitHub OAuth App Client ID';
+  githubLogoutButton.hidden = !githubLogin;
+  githubLogoutButton.disabled = busy;
+}
+
+function cancelGithubAuth() {
+  if (githubAuthTask) {
+    githubAuthTask.cancelled = true;
+    try { githubAuthTask.controller.abort(); } catch { /* already stopped */ }
+    githubAuthTask = null;
+  }
+  hideGithubDevicePanel();
+  updateGithubAuthUi();
+}
+
+async function refreshGithubLogin() {
+  const token = syncToken.value.trim();
+  if (!token) {
+    githubLogin = null;
+    setGithubLoginState(
+      GITHUB_OAUTH_CLIENT_ID ? '尚未登录 GitHub。' : '未配置 GitHub OAuth App Client ID，请手动填写 Token。',
+      'info',
+    );
+    updateGithubAuthUi();
+    return;
+  }
+  if (githubAuthTask) return;
+  setGithubLoginState('正在验证 GitHub Token…', 'info');
+  try {
+    const user = await getGithubUser({ token });
+    if (syncToken.value.trim() !== token) return;
+    githubLogin = user?.login || '';
+    setGithubLoginState(
+      githubLogin ? `已连接 GitHub：@${githubLogin}` : 'GitHub Token 已填写。',
+      githubLogin ? 'ok' : 'info',
+    );
+  } catch {
+    if (syncToken.value.trim() !== token) return;
+    githubLogin = null;
+    setGithubLoginState('Token 已填写，但未能验证 GitHub 用户名（可能是手动 Token 或已失效）。', 'info');
+  } finally {
+    updateGithubAuthUi();
+  }
+}
+
+async function handleGithubLogin() {
+  if (githubAuthTask) return;
+  if (!GITHUB_OAUTH_CLIENT_ID) {
+    setGithubLoginState('尚未配置 GitHub OAuth App Client ID，请在下方手动填写 Token。', 'error');
+    return;
+  }
+  cancelGithubAuth();
+  const task = { controller: new AbortController(), cancelled: false };
+  githubAuthTask = task;
+  hideGithubDevicePanel();
+  updateGithubAuthUi();
+  setGithubLoginState('正在向 GitHub 申请登录设备码…', 'info');
+  try {
+    let startResponse;
+    try {
+      startResponse = await fetch(`${SEARCH_RELAY_BASE}/api/github/device/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ clientId: GITHUB_OAUTH_CLIENT_ID }),
+        signal: task.controller.signal,
+      });
+    } catch (error) {
+      if (task.cancelled || error?.name === 'AbortError') return;
+      throw new Error('无法连接 GitHub 登录中转，请检查网络。');
+    }
+    let start = null;
+    try { start = await startResponse.json(); } catch { start = null; }
+    if (!startResponse.ok || start?.error || !start?.device_code || !start?.user_code) {
+      throw new Error(start?.message || start?.error_description || start?.error || 'GitHub 设备登录申请失败。');
+    }
+    if (task.cancelled) return;
+    githubDeviceCode.textContent = start.user_code;
+    githubVerifyLink.href = start.verification_uri_complete || start.verification_uri || 'https://github.com/login/device';
+    const expiresSeconds = Math.max(60, Number(start.expires_in) || 900);
+    githubDeviceExpiry.textContent = `设备码 ${Math.round(expiresSeconds / 60)} 分钟内有效；请勿分享。等待你在 GitHub 完成授权后，本页会自动继续。`;
+    githubDevicePanel.hidden = false;
+    setGithubLoginState('等待你在 GitHub 上完成授权…', 'info');
+    const deadline = Date.now() + expiresSeconds * 1000;
+    let intervalSeconds = Math.max(5, Number(start.interval) || 5);
+    let accessToken = '';
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => window.setTimeout(resolve, intervalSeconds * 1000));
+      if (task.cancelled) return;
+      let pollResponse;
+      try {
+        pollResponse = await fetch(`${SEARCH_RELAY_BASE}/api/github/device/poll`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ clientId: GITHUB_OAUTH_CLIENT_ID, deviceCode: start.device_code }),
+          signal: task.controller.signal,
+        });
+      } catch (error) {
+        if (task.cancelled || error?.name === 'AbortError') return;
+        throw new Error('GitHub 登录状态查询失败，请检查网络。');
+      }
+      let poll = null;
+      try { poll = await pollResponse.json(); } catch { poll = null; }
+      if (!poll) throw new Error(`GitHub 登录返回了无法解析的响应（HTTP ${pollResponse.status}）。`);
+      if (poll.access_token) {
+        accessToken = poll.access_token;
+        break;
+      }
+      if (poll.error === 'authorization_pending') {
+        setGithubLoginState('等待你在 GitHub 上完成授权…', 'info');
+        continue;
+      }
+      if (poll.error === 'slow_down') {
+        intervalSeconds = Math.min(60, intervalSeconds + 5);
+        continue;
+      }
+      if (poll.error === 'expired_token') throw new Error('GitHub 登录设备码已过期，请重新点击登录。');
+      if (poll.error === 'access_denied') throw new Error('你在 GitHub 上拒绝了登录授权。');
+      throw new Error(poll.error_description || poll.message || poll.error || `GitHub 登录失败（HTTP ${pollResponse.status}）。`);
+    }
+    if (!accessToken) throw new Error('GitHub 登录等待超时，请重新点击登录。');
+    if (task.cancelled) return;
+    syncToken.value = accessToken;
+    syncConfig = normalizeSyncConfig({ ...readSyncForm(), token: accessToken });
+    persistSyncConfig(syncConfig);
+    let loginName = '';
+    try {
+      const user = await getGithubUser({ token: accessToken }, { signal: task.controller.signal });
+      loginName = user?.login || '';
+    } catch (error) {
+      if (task.cancelled || error?.name === 'AbortError') return;
+    }
+    githubLogin = loginName;
+    hideGithubDevicePanel();
+    setGithubLoginState(loginName ? `已登录 GitHub：@${loginName}` : 'GitHub 登录成功。', 'ok');
+    if (syncConfig.autoSync) {
+      setupCloudAutoSync();
+      scheduleCloudAutoSync(600);
+    }
+  } catch (error) {
+    if (task.cancelled || error?.name === 'AbortError') return;
+    hideGithubDevicePanel();
+    setGithubLoginState(`GitHub 登录失败：${String(error?.message || error)}`, 'error');
+  } finally {
+    if (githubAuthTask === task) githubAuthTask = null;
+    updateGithubAuthUi();
+  }
+}
+
+function handleGithubLogout() {
+  if (syncBusy || autoSyncBusy) return;
+  cancelGithubAuth();
+  githubLogin = null;
+  hideGithubDevicePanel();
+  syncToken.value = '';
+  syncConfig = normalizeSyncConfig(readSyncForm());
+  persistSyncConfig(syncConfig);
+  setGithubLoginState('已退出 GitHub 登录，Token 已从本页清除。', 'info');
+  updateGithubAuthUi();
+}
+
 function openSyncDialog() {
   cancelSyncTask();
+  cancelGithubAuth();
+  githubLogin = null;
   fillSyncForm(syncConfig || {});
   if (!syncEncryptionAvailable()) {
     setSyncStatus('当前浏览器不支持 Web Crypto 加密，无法使用云端同步；请改用 HTTPS 页面或 localhost。', 'error');
@@ -3338,6 +3532,8 @@ function openSyncDialog() {
     render('preserve');
   }
   syncDialog.showModal();
+  updateGithubAuthUi();
+  void refreshGithubLogin();
   syncToken.focus();
 }
 
@@ -3791,8 +3987,22 @@ function wireStaticUi() {
   syncConfirmPullButton.addEventListener('click', handleSyncConfirmPull);
   syncAuto.addEventListener('change', handleSyncSettingChange);
   syncRemember.addEventListener('change', handleSyncSettingChange);
+  githubLoginButton.addEventListener('click', () => { void handleGithubLogin(); });
+  githubLogoutButton.addEventListener('click', handleGithubLogout);
+  syncToken.addEventListener('input', () => {
+    if (githubAuthTask) return;
+    if (githubLogin) {
+      githubLogin = null;
+      updateGithubAuthUi();
+    }
+    setGithubLoginState(
+      syncToken.value.trim() ? 'Token 已填写，尚未验证；可点击「使用 GitHub 登录」重新登录。' : '尚未登录 GitHub。',
+      'info',
+    );
+  });
   syncDialog.addEventListener('close', () => {
     cancelSyncTask();
+    cancelGithubAuth();
     pendingCloudWorkspace = null;
     syncConfirm.hidden = true;
     if (syncConfig?.autoSync) scheduleCloudAutoSync(500);

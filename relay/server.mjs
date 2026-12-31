@@ -442,6 +442,99 @@ async function handleMapRoute(req, res, url, cors) {
   }
 }
 
+async function readSmallJson(req, limit = 16384) {
+  if (Number(req.headers['content-length'] || 0) > limit) throw new Error('请求体过大。');
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > limit) throw new Error('请求体过大。');
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  if (!text.trim()) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('请求体不是有效 JSON。');
+  }
+}
+
+function validGithubFlowValue(value, max = 200) {
+  return typeof value === 'string' && value.length >= 10 && value.length <= max && /^[A-Za-z0-9._-]+$/.test(value);
+}
+
+async function githubDeviceRequest(endpoint, params) {
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': NOMINATIM_USER_AGENT,
+    },
+    body: params,
+    signal: AbortSignal.timeout(15000),
+  });
+  const raw = await response.text();
+  let data = null;
+  if (raw) {
+    try { data = JSON.parse(raw); } catch { data = null; }
+  }
+  if (!data) throw new Error('GitHub 返回了无法解析的响应。');
+  return { status: response.status, ok: response.ok, data };
+}
+
+async function handleGithubDeviceStart(req, res, cors) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: { message: 'Method not allowed' } }, cors);
+  let body;
+  try {
+    body = await readSmallJson(req);
+  } catch (error) {
+    return sendJson(res, 400, { error: { message: String(error?.message || '请求体无效。') } }, cors);
+  }
+  if (!validGithubFlowValue(body.clientId)) {
+    return sendJson(res, 400, { error: { message: 'OAuth App Client ID 不合法。' } }, cors);
+  }
+  try {
+    const params = new URLSearchParams({ client_id: body.clientId, scope: 'gist' });
+    const result = await githubDeviceRequest('https://github.com/login/device/code', params);
+    if (result.data.error) {
+      return sendJson(res, 400, {
+        error: result.data.error,
+        error_description: result.data.error_description || '',
+        message: result.data.error_description || result.data.error,
+      }, cors);
+    }
+    return sendJson(res, 200, result.data, cors);
+  } catch {
+    return sendJson(res, 502, { error: { message: 'GitHub 设备登录服务暂时不可用，请稍后重试。' } }, cors);
+  }
+}
+
+async function handleGithubDevicePoll(req, res, cors) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: { message: 'Method not allowed' } }, cors);
+  let body;
+  try {
+    body = await readSmallJson(req);
+  } catch (error) {
+    return sendJson(res, 400, { error: { message: String(error?.message || '请求体无效。') } }, cors);
+  }
+  if (!validGithubFlowValue(body.clientId) || !validGithubFlowValue(body.deviceCode, 500)) {
+    return sendJson(res, 400, { error: { message: 'GitHub 设备码参数不合法。' } }, cors);
+  }
+  try {
+    const params = new URLSearchParams({
+      client_id: body.clientId,
+      device_code: body.deviceCode,
+      grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+    });
+    const result = await githubDeviceRequest('https://github.com/login/oauth/access_token', params);
+    return sendJson(res, result.ok ? 200 : result.status, result.data, cors);
+  } catch {
+    return sendJson(res, 502, { error: { message: 'GitHub 登录服务暂时不可用，请稍后重试。' } }, cors);
+  }
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://relay.local');
   const origin = req.headers.origin || '';
@@ -463,6 +556,8 @@ async function handle(req, res) {
   if (url.pathname === '/api/search') return handleSearch(req, res, url, cors);
   if (url.pathname === '/api/weather') return handleWeather(req, res, url, cors);
   if (url.pathname === '/api/map/route') return handleMapRoute(req, res, url, cors);
+  if (url.pathname === '/api/github/device/start') return handleGithubDeviceStart(req, res, cors);
+  if (url.pathname === '/api/github/device/poll') return handleGithubDevicePoll(req, res, cors);
   if (!ROUTES.has(url.pathname)) return sendJson(res, 404, { error: { message: 'Not found' } }, cors);
   if (req.method !== ROUTES.get(url.pathname)) {
     return sendJson(res, 405, { error: { message: 'Method not allowed' } }, cors);

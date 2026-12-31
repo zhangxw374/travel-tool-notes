@@ -8,10 +8,10 @@
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <!-- 发布静态资源时同步更新 ?v=...，避免 GitHub Pages 的缓存继续返回旧文件。 -->
-  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20261231-1240">
-  <link rel="stylesheet" href="./assets/base.css?v=20261231-1240">
-  <link rel="stylesheet" href="./assets/site.css?v=20261231-1240">
-  <link rel="stylesheet" href="./assets/chat.css?v=20261231-1240">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20261231-1330">
+  <link rel="stylesheet" href="./assets/base.css?v=20261231-1330">
+  <link rel="stylesheet" href="./assets/site.css?v=20261231-1330">
+  <link rel="stylesheet" href="./assets/chat.css?v=20261231-1330">
 </head>
 <body>
   <div id="app">
@@ -143,6 +143,22 @@
       </div>
       <p class="sheet-intro">把行程加密后保存到你的 GitHub 私有 Gist，并在多台设备间自动双向合并（可选手动上传或恢复）。模型 API Key 不会上传；GitHub 只能看到加密后的文件。</p>
       <form id="sync-form">
+        <div class="sync-github">
+          <div class="sync-github-head">
+            <span class="sync-github-label">GitHub 登录</span>
+            <span id="github-login-state" class="sync-github-state">尚未登录</span>
+          </div>
+          <div class="sync-github-actions">
+            <button type="button" class="web-btn" id="github-login-btn">使用 GitHub 登录</button>
+            <button type="button" class="web-btn" id="github-logout-btn" hidden>退出 GitHub 登录</button>
+          </div>
+          <p class="model-hint">登录使用 GitHub 设备码授权，只会取得 Gist 权限，授权完成后页面会自动填入 Token；下方仍可手动填写 Token。</p>
+          <div id="github-device-panel" class="sync-device-panel" hidden>
+            <p>在 GitHub 打开 <a id="github-verify-link" href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">github.com/login/device</a>，输入下面的设备码：</p>
+            <p class="sync-device-code"><code id="github-device-code"></code></p>
+            <p id="github-device-expiry" class="model-hint"></p>
+          </div>
+        </div>
         <label class="web-field">
           <span>GitHub Token</span>
           <div class="model-key-row">
@@ -260,7 +276,7 @@
   </dialog>
 
   <noscript>这个页面需要 JavaScript 来显示行程、运行求解器并连接模型。</noscript>
-  <script type="module" src="./assets/app.js?v=20261231-1240"></script>
-  <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes"}</script>
+  <script type="module" src="./assets/app.js?v=20261231-1330"></script>
+  <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes","githubOAuthClientId":"Ov23li5uf0SgfK2B3Tn4"}</script>
 </body>
 </html>

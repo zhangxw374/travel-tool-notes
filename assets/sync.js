@@ -254,6 +254,10 @@ export async function listSyncGists(config, { signal } = {}) {
     .sort((left, right) => Date.parse(right.updated_at || '') - Date.parse(left.updated_at || ''));
 }
 
+export async function getGithubUser(config, { signal } = {}) {
+  return githubFetch(config, '/user', { signal });
+}
+
 function gistContent(envelope) {
   return JSON.stringify(envelope, null, 2);
 }

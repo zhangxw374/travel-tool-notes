@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：把新建旅行条件、AI 工具、多日求解、条件核对、编辑重算、证据/缺口和导出同步整理成完整产品闭环；在程序层防止把“求解器有方案”误当成“已经满足全部条件”。
-- 当前交付状态：主流程已经贯通：新建/编辑 25 项条件 → AI 读取条件并生成路线模型 → 浏览器内求解器按日计算 → 条件核对与人工确认 → 结果查看、导出或加密同步。条件核对、人工确认及 AI 状态返回已完成本地实现和测试，待提交发布；新建条件、多日日期、编辑条件、GitHub OAuth 登录、云同步、地图和空行程入口均已上线。真实 GitHub 设备码授权仍需用户回来完成。
+- 当前交付状态：主流程已经贯通并上线：新建/编辑 25 项条件 → AI 读取条件并生成路线模型 → 浏览器内求解器按日计算 → 条件核对与人工确认 → 结果查看、导出或加密同步。条件核对、人工确认及 AI 状态返回已完成本地测试和线上核对；新建条件、多日日期、编辑条件、GitHub OAuth 登录、云同步、地图和空行程入口均已上线。真实 GitHub 设备码授权仍需用户回来完成。
 - 验收标准：每次求解后生成 `planningAudit`，区分自动通过、未满足、无法验证和需人工确认；条件、日期或模型改动的旧核对自动失效；只有所有自动检查通过且无未确认的人工项才 `complete=true`；人工确认可记录并在依赖变化后失效；AI 上下文和求解工具返回值携带核对结果。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、独立邮箱/密码账号、通用街道底图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
@@ -13,8 +13,8 @@
 ## 2. 项目与基线
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 当前已发布 `b58c377`，包含此前自动同步、地图/链接、GitHub 登录、空行程入口、新建条件和多日日期/条件编辑；本轮条件核对待提交。
-- 基准提交 / 当前功能提交：最新已发布 `b58c377 Record multi-day dates and condition editing verification`；本轮条件核对与人工确认待提交。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已发布 `9693035`，包含自动同步、地图/链接、GitHub 登录、空行程入口、新建条件、多日日期/条件编辑和条件核对闭环。
+- 基准提交 / 当前功能提交：上一阶段 `b58c377 Record multi-day dates and condition editing verification`；本轮条件核对与人工确认 `9693035 Add planning audit gate and manual confirmations`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 包含确定性求解器和条件核对器；`assets/sync.js` 使用 Web Crypto 与 GitHub Gist API；`relay/server.mjs` 为 Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
 - 安装 / 测试 / 构建 / Lint 命令：无构建步骤；`node --check assets/app.js assets/planner.js assets/models.js assets/sync.js relay/server.mjs`；浏览器 QA 使用 Playwright MCP；临时 Node 脚本测试求解器、条件核对、合并、加密和 Gist 客户端。
@@ -25,14 +25,14 @@
 
 - 方案：`planner.js` 导出纯函数 `auditPlanAgainstPlanning(plan, trip)`，根据 `planning` 检查方案天数、日期、时间窗、到达/返程、预算、步行上限、必去/避免项；不可自动判断的同行、住宿、交通、饮食、行动、固定安排列为人工确认。`app.js` 在求解后生成带签名的 `planningAudit`，把结果接入方案页、AI 上下文和工具返回；`planningConfirmations` 绑定 `planningSignature`、`modelSignature`、`date` 和 `planId`，任一条件变化自动失效。
 - 已完成：核对器及边界测试、求解集成、签名和 stale 状态、首选方案和方案卡状态、人工确认按钮、AI 系统上下文和工具返回字段、AI 完成判定提示、空行程生成按钮的核对指令、360 px 适配、README 和资源版本更新。
-- 进行中：提交并发布本轮条件核对闭环，核对线上资源。
-- 下一步（1–3 个具体动作）：用户在「方案」查看核对报告；失败项让 AI 修正路线模型后重新求解，无法验证/需人工确认项逐条检查后可点「确认已核对」。后续可增强结构化条件映射和真实资料核验。
+- 进行中：无。条件核对闭环已提交、发布并核对线上资源。
+- 下一步（1–3 个具体动作）：用户刷新页面，在「方案」查看核对报告；失败项让 AI 修正路线模型后重新求解，无法验证/需人工确认项逐条检查后可点「确认已核对」。后续可增强结构化条件映射和真实资料核验。
 
 ## 4. 改动范围
 
 - 修改文件：`assets/app.js`、`assets/planner.js`、`assets/base.css`、`index.html`、`README.md`、`PROJECT_STATE.md`。
 - 新增文件：无。
-- 未提交 / 未合并内容：本轮条件核对代码、文档和交接状态待提交。
+- 未提交 / 未合并内容：功能代码、README 和资源版本已提交并同步到 `gh-pages`；当前只有本交接状态文件的发布核对更新待提交。
 - 其他未完成改动：Railway VM 上的 `/app/server.mjs` 已更新并重启，包含 GitHub 设备码代理；`projects/travel-planner-relay` 已同步源码。
 
 ## 5. 验证证据
@@ -46,7 +46,7 @@
 | AI 核对契约 | 本地模拟模型调用 `run_solver`，抓取系统上下文和工具结果 | 通过 | 系统 JSON 含 `planningAudit`、状态、计数与人工项，请求带 13 个工具；未确认时返回 `completed=false`、`needsRevision=true`、audit=partial；确认后返回 `completed=true`、audit=pass，确认数 1 |
 | 移动端核对 | Playwright 在 360 px 检查方案核对面板 | 通过 | 核对面板宽 314 px、无横向溢出；人工确认按钮和方案卡状态可见 |
 | 之前已发布主流程 | 之前 Playwright/Node 测试 | 通过 | 新建 25 项条件、手动编辑、AI `create_trip`/`update_trip`、多日日期与缺日校验、澳门示例 19,000 / 13,300 步、五个结果视图、地图/链接、OAuth UI、Gist 自动同步、工具调用、撤销、图片/语音 |
-| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 未验证 | 待本轮提交后核对 `20261231-1520` 资源版本与本地哈希 |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 索引有 5 处 `v=20261231-1520`；`index.html`、`app.js`、`planner.js`、`base.css`、`chat.css` 的线上哈希与本地一致；应用核对/确认标记、核对器导出与确认按钮样式均已出现 |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
 

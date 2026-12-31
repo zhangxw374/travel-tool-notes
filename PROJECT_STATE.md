@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：按独立审查报告修复已确认的数据一致性、条件核对、模型协议、求解性能和界面问题，并补上可执行测试与 CI。
-- 当前交付状态：第一批数据安全修复已完成本地实现与验证，待提交发布；其余高优先项尚未完成。已上线版本为 `3ecc1aa`；本轮基线相同。真实 GitHub 设备码授权仍需用户回来完成。
+- 当前交付状态：第一批数据安全修复已上线并核对线上资源，功能提交为 `e9f64fd`；其余高优先项尚未完成。真实 GitHub 设备码授权仍需用户回来完成。
 - 验收标准：不再因日期相同、两个标签页或重复编号覆盖/卡死整个行程库；AI 更新失败不留下部分写入；撤销不恢复请求期间的其他行程；损坏数据可隔离并下载原始备份；Gist 超过 API 返回限制可回退读取，超大备份不能报成功。后续必须以自动测试覆盖修复，并保留现有建行程、条件编辑、云同步和内嵌表单流程。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、独立邮箱/密码账号、通用街道底图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
@@ -14,8 +14,8 @@
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
 - 审查报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-review-2026-12-31.md`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已发布 `3ecc1aa`，包含内嵌条件表单和此前功能。
-- 基准提交 / 当前功能提交：基线 `3ecc1aa Record inline new-conversation form verification`；本轮第一批尚未提交。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已发布 `e9f64fd`，包含内嵌条件表单、第一批数据安全修复、测试和 CI。
+- 基准提交 / 当前功能提交：基线 `3ecc1aa Record inline new-conversation form verification`；本轮第一批 `e9f64fd Fix trip identity, recovery, and sync data safety`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 包含确定性求解器和条件核对器；`assets/sync.js` 使用 Web Crypto 与 GitHub Gist API；`relay/server.mjs` 为 Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
 - 测试命令：`npm test`（Node 22，无第三方依赖）；GitHub Actions 在 `.github/workflows/test.yml` 中运行同一命令。仓库此前没有测试/CI。
@@ -25,7 +25,7 @@
 ## 3. 当前计划与进度
 
 - 已完成第一批（本地，未提交）：行程和空白对话使用随机唯一编号；内嵌表单创建正式行程时分配新的 `trip-…` 编号；重复编号在加载时重新编号，损坏行程被隔离并显示原始备份下载条；Gist 超过 1 MB 时回退读取 `raw_url`，上传前拒绝超过约 10 MB 的文件；AI 撤销改为 Trip 级快照，创建行程的撤销会恢复原空白对话并移除新行程；`update_trip` 在深拷贝上完成全部校验后再提交；两个标签页保存前先合并外部最新工作区；跨 900 px 断点时重新计算抽屉和 `inert`；新增 Node 测试和 CI。
-- 进行中：提交并发布第一批修复，核对 GitHub Pages 与线上冒烟。
+- 进行中：第一批修复已发布并核对；下一批尚未开始。第一批只关闭数据安全、恢复、Gist 回退、多标签和断点问题，不等同于审查全部关闭。
 - 下一步（1–3 个具体动作）：为条件核对补表驱动回归后修复绝对时间、预算、必去项、到达/返程和步行上限（P1-5/P1-6）；修复 Anthropic 输出预算和 Gemini `thoughtSignature`（P1-7）；处理求解器主线程阻塞和剩余自动同步/工具上下文问题（P1-8、P2-1~P2-3、P2-6）。
 - 未完成高优先：P1-5 跨天转场、P1-6 条件核对误报、P1-7 模型协议、P1-8 求解器卡死；中优先级 P2-1~P2-3、P2-5~P2-9 及其他界面项仍待核处理。
 
@@ -33,7 +33,7 @@
 
 - 修改文件：`assets/app.js`、`assets/sync.js`、`assets/chat.css`、`index.html`、`README.md`、`PROJECT_STATE.md`、`.gitignore`。
 - 新增文件：`assets/ids.js`、`package.json`、`tests/ids.test.mjs`、`tests/sync.test.mjs`、`tests/planner.test.mjs`、`tests/syntax.test.mjs`、`.github/workflows/test.yml`。
-- 未提交 / 未合并内容：第一批全部改动和资源版本 `20261231-1734` 待提交。
+- 未提交 / 未合并内容：第一批功能、测试、CI、文档和资源版本 `20261231-1734` 已提交并同步到 `gh-pages`；当前只有本交接状态文件的线上核对更新待提交。
 - 其他未完成改动：Railway VM 上的 `/app/server.mjs` 已更新并重启，包含 GitHub 设备码代理；`projects/travel-planner-relay` 已同步源码。
 
 ## 5. 验证证据
@@ -52,8 +52,9 @@
 | 断点切换 | 390 px 打开抽屉后直接调到 1024 px | 通过 | 页面自动重渲染，主区 `inert=false`，输入框可聚焦，桌面侧栏展开且顶栏切换按钮隐藏 |
 | 跨引擎冒烟 | `web-smoke http://127.0.0.1:8787/?v=batch1-1734 --browsers=chrome,webkit --views=desktop,mobile` | 通过 | Chrome/WebKit × desktop/mobile 四个组合 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
 | 前序功能 | 之前阶段的 Playwright/Node 测试 | 通过 | 空白新对话入口、内嵌表单、条件创建/编辑、自动同步、桌面适配等已上线流程在本轮回归中保持；未改动求解器和模型协议 |
-| 线上资源 | 提交后核对 | 未验证 | 待第一批提交并推送 `gh-pages` 后检查 `v=20261231-1734` |
-| 线上冒烟 | 提交后运行 | 未验证 | 待发布后运行 Chrome/WebKit 冒烟 |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 索引 5 处 `v=20261231-1734`；`index.html`、`app.js`、`sync.js`、`ids.js`、`chat.css` 线上哈希与本地一致；新恢复、合并、断点和 Gist 回退标记已出现 |
+| GitHub Actions | `gh run list --commit e9f64fd --workflow=test.yml` | 通过 | 同一提交的 2 个工作流运行均 `completed/success`（52941072344、52941082178） |
+| 线上冒烟 | `web-smoke https://zhangxw374.github.io/travel-tool-notes/?v=batch1-live-1734 --browsers=chrome,webkit --views=desktop,mobile` | 通过 | 四个组合均 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
 

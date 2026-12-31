@@ -234,6 +234,7 @@ export function normalizeAiConfig(raw) {
     model: text(raw.model, 256),
     apiKey: text(raw.apiKey, 8192),
     rememberKey: raw.rememberKey !== false,
+    toolsEnabled: raw.toolsEnabled !== false,
     apiVersion: text(raw.apiVersion, 64) || provider.apiVersion || '',
   };
   if (typeof raw.keyRequired === 'boolean') config.keyRequired = raw.keyRequired;
@@ -281,14 +282,14 @@ function azureBase(config) {
   return baseOf(config).replace(/\/openai$/i, '');
 }
 
-export function buildChatEndpoint(config) {
+export function buildChatEndpoint(config, { stream = false } = {}) {
   if (!config || !config.baseUrl) throw new Error('请填写模型接口的 Base URL。');
   if (config.protocol === 'openai') return `${openAiBase(config)}/chat/completions`;
   if (config.protocol === 'anthropic') return `${anthropicBase(config)}/messages`;
   if (config.protocol === 'gemini') {
     if (!config.model) throw new Error('请填写 Gemini 模型名。');
     const model = String(config.model).replace(/^models\//, '');
-    return `${geminiBase(config)}/models/${encodeURIComponent(model)}:generateContent`;
+    return `${geminiBase(config)}/models/${encodeURIComponent(model)}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
   }
   if (config.protocol === 'azure') {
     if (!config.model) throw new Error('请填写 Azure 部署名。');
@@ -329,40 +330,219 @@ export function normalizeChatMessages(messages) {
   return merged;
 }
 
-export function buildChatRequest(config, { system = '', messages = [], maxTokens } = {}) {
+function normalizeThreadMessages(messages) {
+  const merged = [];
+  for (const raw of Array.isArray(messages) ? messages : []) {
+    if (!raw || !['user', 'assistant', 'tool'].includes(raw.role)) continue;
+    if (raw.role === 'tool') {
+      const content = String(raw.content ?? '').trim();
+      if (!content) continue;
+      merged.push({
+        role: 'tool',
+        toolCallId: String(raw.toolCallId ?? raw.tool_call_id ?? ''),
+        name: String(raw.name ?? ''),
+        content,
+      });
+      continue;
+    }
+    const content = String(raw.content ?? '').trim();
+    const toolCalls = Array.isArray(raw.toolCalls) ? raw.toolCalls.filter((call) => call && call.name) : [];
+    if (!content && !(raw.role === 'assistant' && toolCalls.length)) continue;
+    const last = merged[merged.length - 1];
+    if (last && last.role === raw.role && !last.toolCalls?.length && !toolCalls.length) {
+      last.content += `\n\n${content}`;
+      continue;
+    }
+    const item = { role: raw.role, content };
+    if (raw.role === 'assistant') {
+      if (toolCalls.length) {
+        item.toolCalls = toolCalls.map((call) => ({
+          id: String(call.id ?? ''),
+          name: String(call.name ?? ''),
+          arguments: typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments ?? {}),
+        }));
+      }
+      if (typeof raw.reasoning === 'string' && raw.reasoning) item.reasoning = raw.reasoning;
+    }
+    merged.push(item);
+  }
+  while (merged.length > 0 && merged[0].role !== 'user') merged.shift();
+  return merged;
+}
+
+function openAiToolSpec(tool) {
+  return {
+    type: 'function',
+    function: {
+      name: tool.name,
+      description: tool.description || '',
+      parameters: tool.parameters || { type: 'object', properties: {} },
+    },
+  };
+}
+
+function anthropicToolSpec(tool) {
+  return {
+    name: tool.name,
+    description: tool.description || '',
+    input_schema: tool.parameters || { type: 'object', properties: {} },
+  };
+}
+
+function geminiSchema(value) {
+  if (Array.isArray(value)) return value.map(geminiSchema);
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (['additionalProperties', '$schema', 'default', 'examples', 'nullable'].includes(key)) continue;
+    out[key] = geminiSchema(item);
+  }
+  return out;
+}
+
+function appendRoleBlocks(target, role, blocks) {
+  if (!blocks.length) return;
+  const last = target[target.length - 1];
+  if (last && last.role === role) last.content.push(...blocks);
+  else target.push({ role, content: blocks });
+}
+
+function toAnthropicMessages(messages) {
+  const out = [];
+  for (const message of messages) {
+    if (message.role === 'user') {
+      appendRoleBlocks(out, 'user', [{ type: 'text', text: message.content }]);
+    } else if (message.role === 'assistant') {
+      const blocks = [];
+      if (message.content) blocks.push({ type: 'text', text: message.content });
+      for (const call of message.toolCalls || []) {
+        let input = {};
+        try { input = JSON.parse(call.arguments || '{}'); } catch { input = {}; }
+        blocks.push({
+          type: 'tool_use',
+          id: call.id,
+          name: call.name,
+          input: input && typeof input === 'object' && !Array.isArray(input) ? input : {},
+        });
+      }
+      appendRoleBlocks(out, 'assistant', blocks);
+    } else if (message.role === 'tool') {
+      appendRoleBlocks(out, 'user', [{
+        type: 'tool_result',
+        tool_use_id: message.toolCallId,
+        content: message.content,
+      }]);
+    }
+  }
+  return out;
+}
+
+function appendRoleParts(target, role, parts) {
+  if (!parts.length) return;
+  const last = target[target.length - 1];
+  if (last && last.role === role) last.parts.push(...parts);
+  else target.push({ role, parts });
+}
+
+function toGeminiContents(messages) {
+  const out = [];
+  for (const message of messages) {
+    if (message.role === 'user') {
+      appendRoleParts(out, 'user', [{ text: message.content }]);
+    } else if (message.role === 'assistant') {
+      const parts = [];
+      if (message.content) parts.push({ text: message.content });
+      for (const call of message.toolCalls || []) {
+        let args = {};
+        try { args = JSON.parse(call.arguments || '{}'); } catch { args = {}; }
+        parts.push({
+          functionCall: {
+            name: call.name,
+            args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+          },
+        });
+      }
+      appendRoleParts(out, 'model', parts);
+    } else if (message.role === 'tool') {
+      appendRoleParts(out, 'user', [{
+        functionResponse: {
+          name: message.name,
+          response: { result: message.content },
+        },
+      }]);
+    }
+  }
+  return out;
+}
+
+export function buildChatRequest(config, { system = '', messages = [], tools = [], maxTokens, stream = false } = {}) {
   if (!config || !config.model) throw new Error('模型配置不完整。');
-  const normalized = normalizeChatMessages(messages);
+  const normalized = normalizeThreadMessages(messages);
   if (!normalized.length) throw new Error('没有可发送给模型的消息。');
   const systemText = String(system || '').trim();
-  const headers = { ...authHeaders(config), 'Content-Type': 'application/json' };
+  const toolList = Array.isArray(tools) ? tools.filter((tool) => tool && tool.name) : [];
+  const headers = {
+    ...authHeaders(config),
+    Accept: stream ? 'text/event-stream, application/json' : 'application/json',
+    'Content-Type': 'application/json',
+  };
   let body;
 
   if (config.protocol === 'openai' || config.protocol === 'azure') {
     const list = [];
     if (systemText) list.push({ role: 'system', content: systemText });
-    list.push(...normalized);
-    body = { messages: list };
+    for (const message of normalized) {
+      if (message.role === 'user') {
+        list.push({ role: 'user', content: message.content });
+      } else if (message.role === 'assistant') {
+        const item = { role: 'assistant', content: message.content || '' };
+        if (message.toolCalls?.length) {
+          item.tool_calls = message.toolCalls.map((call) => ({
+            id: call.id,
+            type: 'function',
+            function: { name: call.name, arguments: call.arguments || '{}' },
+          }));
+        }
+        if (message.reasoning) item.reasoning_content = message.reasoning;
+        list.push(item);
+      } else if (message.role === 'tool') {
+        list.push({ role: 'tool', tool_call_id: message.toolCallId, content: message.content });
+      }
+    }
+    body = { messages: list, stream: Boolean(stream) };
     if (config.protocol === 'openai') body.model = config.model;
+    if (toolList.length) {
+      body.tools = toolList.map(openAiToolSpec);
+      body.tool_choice = 'auto';
+    }
   } else if (config.protocol === 'anthropic') {
     body = {
       model: config.model,
       max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? Math.floor(maxTokens) : 2048,
-      messages: normalized,
+      messages: toAnthropicMessages(normalized),
+      stream: Boolean(stream),
     };
     if (systemText) body.system = systemText;
+    if (toolList.length) body.tools = toolList.map(anthropicToolSpec);
   } else if (config.protocol === 'gemini') {
     body = {
-      contents: normalized.map((message) => ({
-        role: message.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: message.content }],
-      })),
+      contents: toGeminiContents(normalized),
     };
     if (systemText) body.systemInstruction = { parts: [{ text: systemText }] };
+    if (toolList.length) {
+      body.tools = [{
+        functionDeclarations: toolList.map((tool) => ({
+          name: tool.name,
+          description: tool.description || '',
+          parameters: geminiSchema(tool.parameters || { type: 'object', properties: {} }),
+        })),
+      }];
+    }
   } else {
     throw new Error('不支持的接口协议。');
   }
 
-  return { url: buildChatEndpoint(config), headers, body: JSON.stringify(body) };
+  return { url: buildChatEndpoint(config, { stream }), headers, body: JSON.stringify(body) };
 }
 
 function cleanDetail(text, apiKey) {
@@ -424,57 +604,301 @@ async function requestJson(url, init, config) {
   return data;
 }
 
-function extractText(protocol, data) {
-  if (protocol === 'openai' || protocol === 'azure') {
-    const choice = data?.choices?.[0];
-    const content = choice?.message?.content;
-    let text = '';
-    if (typeof content === 'string') text = content;
-    else if (Array.isArray(content)) {
-      text = content.map((part) => {
-        if (typeof part === 'string') return part;
-        return typeof part?.text === 'string' ? part.text : '';
-      }).join('');
+function newTurnState() {
+  return {
+    text: '',
+    reasoning: '',
+    finishReason: '',
+    toolCalls: [],
+    openAiToolCalls: [],
+    anthropicTools: new Map(),
+  };
+}
+
+function appendText(state, piece, onText) {
+  if (!piece) return;
+  state.text += piece;
+  if (onText) onText(piece, state.text);
+}
+
+function textFromContent(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map((part) => {
+    if (typeof part === 'string') return part;
+    return typeof part?.text === 'string' ? part.text : '';
+  }).join('');
+}
+
+function consumeOpenAiMessage(state, message, finishReason, onText) {
+  if (!message) return;
+  if (typeof message.reasoning_content === 'string') state.reasoning += message.reasoning_content;
+  if (typeof message.reasoning === 'string') state.reasoning += message.reasoning;
+  appendText(state, textFromContent(message.content), onText);
+  if (Array.isArray(message.tool_calls)) {
+    for (const call of message.tool_calls) {
+      state.openAiToolCalls.push({
+        id: String(call?.id || ''),
+        name: String(call?.function?.name || ''),
+        arguments: String(call?.function?.arguments || '{}'),
+      });
     }
-    return { text: text.trim(), finishReason: choice?.finish_reason || '' };
+  }
+  if (finishReason) state.finishReason = finishReason;
+}
+
+function consumeOpenAiDelta(state, delta, finishReason, onText) {
+  if (!delta) return;
+  if (typeof delta.reasoning_content === 'string') state.reasoning += delta.reasoning_content;
+  if (typeof delta.reasoning === 'string') state.reasoning += delta.reasoning;
+  appendText(state, textFromContent(delta.content), onText);
+  if (Array.isArray(delta.tool_calls)) {
+    for (const call of delta.tool_calls) {
+      const index = Number.isInteger(call?.index) ? call.index : 0;
+      if (!state.openAiToolCalls[index]) {
+        state.openAiToolCalls[index] = { id: '', name: '', arguments: '' };
+      }
+      const target = state.openAiToolCalls[index];
+      if (call.id) target.id = String(call.id);
+      if (call.function?.name) target.name = String(call.function.name);
+      if (call.function?.arguments) target.arguments += String(call.function.arguments);
+    }
+  }
+  if (finishReason) state.finishReason = finishReason;
+}
+
+function consumeAnthropicBlockStart(state, data, onText) {
+  const block = data?.content_block;
+  if (!block) return;
+  if (block.type === 'text') appendText(state, String(block.text || ''), onText);
+  else if (block.type === 'tool_use') {
+    state.anthropicTools.set(Number.isInteger(data.index) ? data.index : state.anthropicTools.size, {
+      id: String(block.id || ''),
+      name: String(block.name || ''),
+      arguments: '',
+    });
+  } else if (block.type === 'thinking' && typeof block.thinking === 'string') {
+    state.reasoning += block.thinking;
+  }
+}
+
+function consumeAnthropicEvent(state, data, onText) {
+  if (!data) return;
+  if (data.type === 'error') {
+    throw new Error(cleanDetail(detailFrom(data.error) || 'Anthropic 流式响应错误'));
+  }
+  if (data.type === 'content_block_start') {
+    consumeAnthropicBlockStart(state, data, onText);
+  } else if (data.type === 'content_block_delta') {
+    const delta = data.delta || {};
+    if (delta.type === 'text_delta') appendText(state, String(delta.text || ''), onText);
+    else if (delta.type === 'input_json_delta') {
+      const tool = state.anthropicTools.get(Number.isInteger(data.index) ? data.index : -1);
+      if (tool) tool.arguments += String(delta.partial_json || '');
+    } else if (delta.type === 'thinking_delta') {
+      state.reasoning += String(delta.thinking || '');
+    }
+  } else if (data.type === 'message_delta') {
+    if (data.delta?.stop_reason) state.finishReason = data.delta.stop_reason;
+  }
+}
+
+function consumeGeminiChunk(state, data, onText) {
+  if (!data) return;
+  if (data.error) throw new Error(cleanDetail(detailFrom(data.error) || 'Gemini 响应错误'));
+  const candidate = data.candidates?.[0];
+  const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
+  for (const part of parts) {
+    if (typeof part?.text === 'string') {
+      if (part.thought === true) state.reasoning += part.text;
+      else appendText(state, part.text, onText);
+    } else if (part?.functionCall) {
+      state.toolCalls.push({
+        id: `gemini-${state.toolCalls.length + 1}`,
+        name: String(part.functionCall.name || ''),
+        arguments: JSON.stringify(part.functionCall.args || {}),
+      });
+    }
+  }
+  if (candidate?.finishReason) state.finishReason = candidate.finishReason;
+  else if (data.promptFeedback?.blockReason) state.finishReason = data.promptFeedback.blockReason;
+}
+
+function finalizeToolCalls(protocol, state) {
+  let calls = [];
+  if (protocol === 'openai' || protocol === 'azure') {
+    calls = state.openAiToolCalls.filter(Boolean).map((call, index) => ({
+      id: call.id || `call-${index + 1}`,
+      name: call.name,
+      arguments: call.arguments || '{}',
+    }));
+  } else if (protocol === 'anthropic') {
+    calls = [...state.anthropicTools.entries()]
+      .sort(([left], [right]) => left - right)
+      .map(([, call], index) => ({
+        id: call.id || `toolu-${index + 1}`,
+        name: call.name,
+        arguments: call.arguments || '{}',
+      }));
+  } else if (protocol === 'gemini') {
+    calls = state.toolCalls;
+  }
+  return calls.filter((call) => call.name).map((call) => ({
+    ...call,
+    id: call.id || `tool-${Math.random().toString(36).slice(2, 10)}`,
+    arguments: typeof call.arguments === 'string' && call.arguments.trim() ? call.arguments : '{}',
+  }));
+}
+
+async function readSse(response, onPayload) {
+  if (!response.body) throw new Error('模型服务没有返回可读取的响应流。');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let dataLines = [];
+  const handleLine = (rawLine) => {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line === '') {
+      if (dataLines.length) {
+        const payload = dataLines.join('\n');
+        dataLines = [];
+        if (payload.trim() && payload.trim() !== '[DONE]') onPayload(payload);
+      }
+      return;
+    }
+    if (line.startsWith(':')) return;
+    if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''));
+  };
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        handleLine(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer) handleLine(buffer);
+    handleLine('');
+  } finally {
+    try { reader.releaseLock(); } catch { /* already released */ }
+  }
+}
+
+function consumeJsonPayload(protocol, data, state, onText) {
+  if (!data || typeof data !== 'object') throw new Error('模型服务返回了无法解析的响应。');
+  if (protocol === 'openai' || protocol === 'azure') {
+    if (data.error) throw new Error(cleanDetail(detailFrom(data.error) || '模型服务返回错误'));
+    const choice = data.choices?.[0];
+    if (!choice) return;
+    consumeOpenAiMessage(state, choice.message, choice.finish_reason || '', onText);
+  } else if (protocol === 'anthropic') {
+    if (data.type === 'error') {
+      throw new Error(cleanDetail(detailFrom(data.error) || 'Anthropic 响应错误'));
+    }
+    for (const block of Array.isArray(data.content) ? data.content : []) {
+      if (!block) continue;
+      if (block.type === 'text') appendText(state, String(block.text || ''), onText);
+      else if (block.type === 'tool_use') {
+        state.anthropicTools.set(state.anthropicTools.size, {
+          id: String(block.id || ''),
+          name: String(block.name || ''),
+          arguments: JSON.stringify(block.input || {}),
+        });
+      } else if (block.type === 'thinking' && typeof block.thinking === 'string') {
+        state.reasoning += block.thinking;
+      }
+    }
+    if (data.stop_reason) state.finishReason = data.stop_reason;
+  } else if (protocol === 'gemini') {
+    consumeGeminiChunk(state, data, onText);
+  }
+}
+
+export async function chatTurn(config, {
+  system = '',
+  messages = [],
+  tools = [],
+  signal,
+  maxTokens,
+  onText,
+  stream = true,
+} = {}) {
+  if (!config || !config.baseUrl || !config.model) throw new Error('模型配置不完整。');
+  const request = buildChatRequest(config, { system, messages, tools, maxTokens, stream });
+  let response;
+  try {
+    response = await fetch(request.url, {
+      method: 'POST',
+      headers: request.headers,
+      body: request.body,
+      signal,
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw new Error('请求没有到达模型服务：可能是网络不可达、浏览器跨域（CORS）限制、混合内容拦截，或接口地址不正确。');
   }
 
-  if (protocol === 'anthropic') {
-    const parts = Array.isArray(data?.content) ? data.content : [];
-    const text = parts
-      .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
-      .map((part) => part.text)
-      .join('');
-    return { text: text.trim(), finishReason: data?.stop_reason || '' };
+  if (!response.ok) {
+    let raw = '';
+    try { raw = await response.text(); } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+    }
+    let data = null;
+    try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
+    throw new Error(httpErrorText(response.status, data, raw, config?.apiKey));
   }
 
-  if (protocol === 'gemini') {
-    const candidate = data?.candidates?.[0];
-    const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
-    const visible = parts.filter((part) => typeof part?.text === 'string' && part.thought !== true);
-    const fallback = visible.length > 0 ? visible : parts.filter((part) => typeof part?.text === 'string');
-    const text = fallback.map((part) => part.text).join('');
-    const finishReason = candidate?.finishReason || data?.promptFeedback?.blockReason || '';
-    return { text: text.trim(), finishReason };
+  const state = newTurnState();
+  const contentType = response.headers.get('content-type') || '';
+  if (stream && /text\/event-stream/i.test(contentType)) {
+    await readSse(response, (payload) => {
+      let data;
+      try { data = JSON.parse(payload); } catch { return; }
+      if (config.protocol === 'openai' || config.protocol === 'azure') {
+        if (data.error) throw new Error(cleanDetail(detailFrom(data.error) || '模型服务返回错误'));
+        const choice = data.choices?.[0];
+        if (choice) consumeOpenAiDelta(state, choice.delta || {}, choice.finish_reason || '', onText);
+      } else if (config.protocol === 'anthropic') {
+        consumeAnthropicEvent(state, data, onText);
+      } else if (config.protocol === 'gemini') {
+        consumeGeminiChunk(state, data, onText);
+      }
+    });
+  } else {
+    let raw = '';
+    try {
+      raw = await response.text();
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+      throw new Error('读取模型服务响应失败。');
+    }
+    let data = null;
+    if (raw) {
+      try { data = JSON.parse(raw); } catch { data = null; }
+    }
+    consumeJsonPayload(config.protocol, data, state, onText);
   }
 
-  return { text: '', finishReason: '' };
+  return {
+    text: state.text,
+    reasoning: state.reasoning,
+    finishReason: state.finishReason,
+    toolCalls: finalizeToolCalls(config.protocol, state),
+  };
 }
 
 export async function chatCompletion(config, { system = '', messages = [], signal, maxTokens } = {}) {
   if (!config || !config.baseUrl || !config.model) throw new Error('模型配置不完整。');
-  const request = buildChatRequest(config, { system, messages, maxTokens });
-  const data = await requestJson(request.url, {
-    method: 'POST',
-    headers: request.headers,
-    body: request.body,
-    signal,
-  }, config);
-  const { text, finishReason } = extractText(config.protocol, data);
+  const result = await chatTurn(config, { system, messages, signal, maxTokens, stream: false });
+  const text = result.text.trim();
   if (!text) {
-    throw new Error(`模型没有返回文本内容${finishReason ? `（结束原因：${finishReason}）` : ''}。`);
+    throw new Error(`模型没有返回文本内容${result.finishReason ? `（结束原因：${result.finishReason}）` : ''}。`);
   }
-  const normalizedFinish = String(finishReason || '').toLowerCase();
+  const normalizedFinish = String(result.finishReason || '').toLowerCase();
   const truncated = normalizedFinish === 'length' || normalizedFinish === 'max_tokens' || normalizedFinish === 'max_output_tokens';
   return truncated ? `${text}\n\n（回复达到模型输出上限，可能未完整结束。）` : text;
 }

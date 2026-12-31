@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：在首次启动新对话已上线后，检查并修正桌面网页界面，使常见电脑分辨率和浏览器缩放下的主流程都可完整使用。
-- 当前交付状态：首次启动新对话已在 `17b28b8` 上线并核对线上哈希；桌面适配已完成本地实现与复测，待提交发布。此前的完整流程、条件核对、人工确认、多日求解、AI 工具、同步、地图和 OAuth 登录保持已上线。真实 GitHub 设备码授权仍需用户回来完成。
+- 当前交付状态：首次启动新对话和桌面适配均已上线并核对线上资源；本轮最终功能提交为 `c6b19b4`。此前的完整流程、条件核对、人工确认、多日求解、AI 工具、同步、地图和 OAuth 登录保持已上线。真实 GitHub 设备码授权仍需用户回来完成。
 - 验收标准：常见桌面宽度（含 2560、1920、1440、1366、1280 和 1024）无页面横向溢出；窄桌面下方案卡和顶部指标不被挤压或省略；顶栏、输入区和结果滚动区可用；主要对话框在各视口可滚动到操作按钮；Chrome 与 WebKit 的桌面/手机冒烟无控制台、请求或严重可访问性错误。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、独立邮箱/密码账号、通用街道底图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
@@ -13,8 +13,8 @@
 ## 2. 项目与基线
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 当前已发布 `17b28b8`，包含自动同步、地图/链接、GitHub 登录、新建条件、多日日期/条件编辑、条件核对闭环、首次启动新对话及其交接状态。
-- 基准提交 / 当前功能提交：上一阶段 `17b28b8 Use blank new conversation for first launch`；本轮桌面适配待提交。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已发布 `c6b19b4`，包含自动同步、地图/链接、GitHub 登录、新建条件、多日日期/条件编辑、条件核对闭环、首次启动新对话和桌面适配。
+- 基准提交 / 当前功能提交：上一阶段 `17b28b8 Use blank new conversation for first launch`；本轮桌面适配 `c6b19b4 Adapt result cards for compact desktop widths`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 包含确定性求解器和条件核对器；`assets/sync.js` 使用 Web Crypto 与 GitHub Gist API；`relay/server.mjs` 为 Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
 - 安装 / 测试 / 构建 / Lint 命令：无构建步骤；`node --check assets/app.js assets/planner.js assets/models.js assets/sync.js relay/server.mjs`；浏览器 QA 使用 Playwright MCP；临时 Node 脚本测试求解器、条件核对、合并、加密和 Gist 客户端。
@@ -25,14 +25,14 @@
 
 - 方案：在 `assets/chat.css` 中为较窄桌面添加两段媒体查询。901–1180 px 时方案卡片用单列，避免三列指标在卡片内相互挤压；901–1120 px 时收紧顶部指标的水平内边距和字号，避免“约 19,000 步”被省略。1280 px 及以上保持原双列方案卡和字号。
 - 已完成：桌面宽度扫描、KPI 截断修复、方案指标溢出修复、1024×600 对话框滚动检查、Chrome/WebKit 桌面与手机冒烟、360 px 回归、README 和资源版本更新。
-- 进行中：提交并发布本轮桌面适配，核对线上资源。
+- 进行中：无。桌面适配已提交、发布并核对线上资源。
 - 下一步（1–3 个具体动作）：用户在不同尺寸的浏览器窗口或浏览器缩放下刷新确认；Firefox 当前不可用，原生 Safari 和真实 Windows 字体尚未单独做自动化验证。
 
 ## 4. 改动范围
 
 - 修改文件：`assets/chat.css`、`assets/app.js`、`index.html`、`README.md`、`PROJECT_STATE.md`（本轮桌面适配；app/index 仅更新资源版本引用）。
 - 新增文件：无。
-- 未提交 / 未合并内容：本轮桌面样式、文档和资源版本待提交。
+- 未提交 / 未合并内容：功能、样式、文档和资源版本已提交；当前只有本交接状态文件的线上核对更新待提交。
 - 其他未完成改动：Railway VM 上的 `/app/server.mjs` 已更新并重启，包含 GitHub 设备码代理；`projects/travel-planner-relay` 已同步源码。
 
 ## 5. 验证证据
@@ -51,12 +51,12 @@
 | 桌面布局基线 | Playwright Chromium 在 2560–901 px 检查澳门结果页 | 通过 | 所有尺寸页面无横向溢出，顶栏和输入区在屏内；1080p、1600×900、1440×900、1366×768、1280×800/720 正常；发现 1120 px 及以下方案卡三列指标被挤压、1024 px 顶部步数被省略 |
 | 桌面布局修复复测 | 修改 `chat.css` 后复测同组尺寸 | 通过 | 1280 px 及以上保持双列；901–1180 px 方案为单列；901–1120 px 顶部指标字符合适配且不截断；901、960、1024、1100、1120 px 的 KPI `scrollWidth<=clientWidth`、方案指标无溢出，所有尺寸 `documentElement.scrollWidth==innerWidth` |
 | 桌面对话框 | Playwright 在 1024×600 打开新建、模型、同步、导入、重命名 | 通过 | 对话框宽 622/682 px，无横向溢出；新建旅行 `scrollHeight=1157`、可视 528，滚到底后提交按钮进入可见区域；模型和同步也可内部滚动 |
-| 跨引擎冒烟 | `web-smoke http://127.0.0.1:8787/ --browsers=chrome,webkit --views=desktop,mobile` | 通过 | Chrome/WebKit × desktop 1440×900/mobile 390×844 均 HTTP 200、0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical；Firefox 当前不可用未测 |
+| 跨引擎冒烟 | 本地与 GitHub Pages 各运行一次 `web-smoke --browsers=chrome,webkit --views=desktop,mobile` | 通过 | Chrome/WebKit × desktop 1440×900/mobile 390×844 均 HTTP 200、0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical；Firefox 当前不可用未测；线上页面同样显示空白「新对话」 |
 | 条件核对器 | Node 导入 `assets/planner.js` 测试通过、失败、无法验证、人工确认、无效格式、步数换算、人均/总额预算 | 通过 | 三日样例可 `pass`（9 项自动通过）；低预算、少步行、晚于时间窗、避开项冲突为 fail；仅饮食限制为 `partial`；非人民币预算/无法解析时间为 `unverified`；无 `planning` 的澳门旧行程返回 null |
 | 浏览器核对闭环 | Playwright 新建成都三日行程，载入三日模型并求解；改条件重求解 | 通过 | 先显示 9 项全部通过；改条件后旧核对立即失效为“需要重新求解”；重新求解显示 4 项未满足；改回并加饮食限制后显示自动通过但 1 项需人工确认；人工确认后方案卡同步为通过 |
 | AI 核对契约 | 本地模拟模型调用 `run_solver`，抓取系统上下文和工具结果 | 通过 | 系统 JSON 含 `planningAudit`；未确认时返回 `completed=false`、`needsRevision=true`、audit=partial；确认后返回 `completed=true`、audit=pass，确认数 1 |
 | 之前已发布主流程 | 之前 Playwright/Node 测试 | 通过 | 25 项条件、手动编辑、AI `create_trip`/`update_trip`、多日日期与缺日校验、澳门示例 19,000 / 13,300 步、五个结果视图、地图/链接、OAuth UI、Gist 自动同步、工具调用、撤销、图片/语音 |
-| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 未验证 | 待本轮提交后核对 `20261231-1605` 资源版本与本地哈希 |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 索引 5 处 `v=20261231-1605`；`index.html`、`app.js`、`chat.css` 线上哈希与本地一致；新桌面断点规则已出现；GitHub Pages 冒烟 200 |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
 

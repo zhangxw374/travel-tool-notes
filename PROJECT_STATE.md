@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：扩充「新建一趟旅行」的条件采集，让用户能填写基本条件、时间与交通、兴趣与行动限制，并把这些条件完整提供给 AI 生成路线模型。
-- 当前交付状态：新建旅行表单已扩展为 25 个字段并保存到 Trip 的 `planning`；自动双向同步、地图视图、AI 回复链接化、GitHub OAuth 登录和空行程 AI 操作入口保持在线。真实 GitHub 设备码授权仍需用户回来完成。
+- 当前交付状态：新建旅行表单已扩展为 25 个字段并保存到 Trip 的 `planning`，条件上下文已接入 AI；本轮已上线。自动双向同步、地图视图、AI 回复链接化、GitHub OAuth 登录和空行程 AI 操作入口保持在线。真实 GitHub 设备码授权仍需用户回来完成。
 - 验收标准：新建旅行时可填写天数、出发地、同行构成、时间窗口、节奏、预算、兴趣、必去/必避、住宿、饮食与行动限制等条件；创建后条件保存并显示为约束、进入 AI 上下文；旧澳门行程不受影响；360 px 下表单无横向溢出。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、Supabase 独立账号、通用街道底图地图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
@@ -13,8 +13,8 @@
 ## 2. 项目与基线
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 包含自动同步 `31f35f3`、地图/链接 `a483a2e`、GitHub 登录 `39a8fc4`、空白行程入口 `79fb7fb`、简化空状态 `7fca771` 及其后的交接文档提交；最终提交以 `git log -1` 为准。
-- 基准提交 / 当前功能提交：上一阶段 `f74ee55`；GitHub 登录 `39a8fc4`；空白行程入口 `79fb7fb`；简化空状态 `7fca771 De-emphasize routeModel import in empty trip onboarding`；本轮新建条件扩展待提交。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 包含自动同步 `31f35f3`、地图/链接 `a483a2e`、GitHub 登录 `39a8fc4`、空白行程入口 `79fb7fb`、简化空状态 `7fca771`、条件表单 `6b92f93` 及其后的交接文档提交；最终提交以 `git log -1` 为准。
+- 基准提交 / 当前功能提交：上一阶段 `f74ee55`；GitHub 登录 `39a8fc4`；空白行程入口 `79fb7fb`；简化空状态 `7fca771 De-emphasize routeModel import in empty trip onboarding`；本轮新建条件扩展 `6b92f93 Expand new trip planning conditions and AI context`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 为确定性求解器；`assets/sync.js` 使用 Web Crypto 与 GitHub Gist API；`relay/server.mjs` 为 Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
 - 安装 / 测试 / 构建 / Lint 命令：无构建步骤；`node --check assets/app.js assets/models.js assets/sync.js relay/server.mjs`；浏览器 QA 使用 Playwright MCP；临时 Node 脚本测试合并、加密、Gist 客户端。
@@ -25,14 +25,14 @@
 
 - 方案：新建表单第一层放基础条件，时间与交通、兴趣/饮食/行动限制分别放在可折叠的 `<details>`；条件规范化为 `trip.planning`，同时生成易于阅读的约束组并进入 AI 系统上下文。手动导入 routeModel 只作为侧栏备用入口。
 - 已完成：25 个表单字段、`normalizePlanning`、`planningToConstraints`、Trip 保存与旧行程兼容、AI 系统上下文、`create_trip` 工具 schema 与执行参数、移动端单列表单与可滚动对话框、README 和交接状态。
-- 进行中：提交并发布本轮条件表单；用户真实 GitHub 设备码授权仍待用户自行完成，但不阻塞本地规划表单使用。
-- 下一步（1–3 个具体动作）：提交并核对 GitHub Pages；用户在新建旅行中填写条件，配置模型后点击「让 AI 生成路线并求解」；后续可把 `update_trip` 扩展到修改 `planning`，并让本地求解器支持多日逐日日期。
+- 进行中：无。本轮条件表单已提交、发布并核对线上资源；用户真实 GitHub 设备码授权仍待用户自行完成，但不阻塞规划表单使用。
+- 下一步（1–3 个具体动作）：用户刷新线上页面，创建带条件的旅行，配置模型后点击「让 AI 生成路线并求解」；后续可把 `update_trip` 扩展到修改 `planning`，并让本地求解器支持多日逐日日期。
 
 ## 4. 改动范围
 
 - 修改文件：`assets/app.js`、`assets/site.css`、`index.html`、`README.md`、`PROJECT_STATE.md`（本轮新建旅行条件表单）。
 - 新增文件：无。
-- 未提交 / 未合并内容：本轮表单扩展和状态文件待提交。
+- 未提交 / 未合并内容：功能代码已提交并同步到 `gh-pages`；当前只有本交接状态文件的发布核对更新待提交。
 - 其他未完成改动：Railway VM 上的 `/app/server.mjs` 已更新并重启，包含 GitHub 设备码代理；`projects/travel-planner-relay` 已同步源码。
 
 ## 5. 验证证据
@@ -51,7 +51,7 @@
 | 条件汇总与旧行程兼容 | Playwright 检查摘要、默认澳门行程和新建的最小行程 | 通过 | 摘要为「我想规划 3 天的成都行程。」；默认澳门行程 `planning=null`、保留 `routeModel` 和 2 个方案；最小新行程 `planning` 有默认值且 360 px 无横向溢出 |
 | AI 条件上下文 | Playwright 配置本地模拟模型并发送消息，捕获请求 JSON | 通过 | 请求 system 内容包含 `planning`、`days:3`、`pace:"balanced"` 和约束数组；模型收到完整行程上下文 |
 | 新建表单响应式 | Playwright 在 360 px 打开对话框 | 通过 | 对话框宽 324 px，表单单列，内部可滚动（`scrollHeight` 1699 / `clientHeight` 704），无横向溢出 |
-| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 未验证 | 本轮提交后核对 `20261231-1430` 资源版本和哈希 |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | `index.html`、`app.js`、`site.css` 的线上 SHA-256 与本地一致；索引有 5 处 `v=20261231-1430`；条件字段和 planning 标记已出现 |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
 

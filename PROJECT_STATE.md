@@ -13,8 +13,8 @@
 ## 2. 项目与基线
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 包含自动同步 `31f35f3`、地图/链接 `a483a2e`、GitHub 登录 `39a8fc4`、空白行程入口 `79fb7fb` 及其后的交接文档提交；最终提交以 `git log -1` 为准。
-- 基准提交 / 当前功能提交：上一阶段 `f74ee55`；GitHub 登录 `39a8fc4`；空白行程入口 `79fb7fb Add AI route generation actions to empty trips`。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 包含自动同步 `31f35f3`、地图/链接 `a483a2e`、GitHub 登录 `39a8fc4`、空白行程入口 `79fb7fb`、简化空状态 `7fca771` 及其后的交接文档提交；最终提交以 `git log -1` 为准。
+- 基准提交 / 当前功能提交：上一阶段 `f74ee55`；GitHub 登录 `39a8fc4`；空白行程入口 `79fb7fb`；简化空状态 `7fca771 De-emphasize routeModel import in empty trip onboarding`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 为确定性求解器；`assets/sync.js` 使用 Web Crypto 与 GitHub Gist API；`relay/server.mjs` 为 Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
 - 安装 / 测试 / 构建 / Lint 命令：无构建步骤；`node --check assets/app.js assets/models.js assets/sync.js relay/server.mjs`；浏览器 QA 使用 Playwright MCP；临时 Node 脚本测试合并、加密、Gist 客户端。

@@ -8,9 +8,9 @@
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <!-- 发布静态资源时同步更新 ?v=...，避免 GitHub Pages 的缓存继续返回旧文件。 -->
-  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20261231-1751">
-  <link rel="stylesheet" href="./assets/base.css?v=20261231-1751">
-  <link rel="stylesheet" href="./assets/site.css?v=20261231-1751">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20261231-1804">
+  <link rel="stylesheet" href="./assets/base.css?v=20261231-1804">
+  <link rel="stylesheet" href="./assets/site.css?v=20261231-1804">
   <link rel="stylesheet" href="./assets/chat.css?v=20261231-1734">
 </head>
 <body>
@@ -36,7 +36,7 @@
       <form id="new-trip-form">
         <label class="web-field">
           <span>行程名称</span>
-          <input id="new-trip-title-input" name="title" maxlength="80" autocomplete="off" required placeholder="例如：成都周末" autofocus>
+          <input id="new-trip-title-input" name="title" maxlength="80" autocomplete="off" required placeholder="例如：成都周末" autofocus aria-describedby="new-trip-error">
         </label>
         <label class="web-field">
           <span>目的地（城市 / 区域）</span>
@@ -45,7 +45,7 @@
         <div class="web-form-grid">
           <label class="web-field">
             <span>出发日期</span>
-            <input id="new-trip-date-input" name="date" type="date" required>
+            <input id="new-trip-date-input" name="date" type="date" required aria-describedby="new-trip-error">
           </label>
           <label class="web-field">
             <span>行程天数</span>
@@ -158,7 +158,7 @@
             <textarea id="new-trip-preferences-input" name="preferences" rows="3" maxlength="1000" placeholder="例如：不想早起；希望每天下午有休息；想避开人流"></textarea>
           </label>
         </details>
-        <p id="new-trip-error" class="web-form-error" role="alert"></p>
+        <p id="new-trip-error" class="web-form-error" role="alert" tabindex="-1"></p>
         <div class="sheet-actions">
           <button type="button" class="web-btn" data-close>取消</button>
           <button id="new-trip-submit" type="submit" class="web-btn web-btn-primary">创建空白行程</button>
@@ -217,7 +217,7 @@
     </div>
   </dialog>
 
-  <dialog id="delete-trip-dialog" class="sheet" aria-labelledby="delete-trip-title">
+  <dialog id="delete-trip-dialog" class="sheet" aria-labelledby="delete-trip-title" aria-describedby="delete-trip-text">
     <div class="sheet-inner">
       <div class="sheet-head">
         <div>
@@ -229,7 +229,7 @@
       <p id="delete-trip-text" class="sheet-intro"></p>
       <div class="sheet-actions">
         <button type="button" class="web-btn" data-close>取消</button>
-        <button type="button" class="web-btn web-btn-danger" id="confirm-delete-trip-btn">删除这趟旅行</button>
+        <button type="button" class="web-btn web-btn-danger" id="confirm-delete-trip-btn" aria-describedby="delete-trip-text">删除这趟旅行</button>
       </div>
     </div>
   </dialog>
@@ -378,7 +378,7 @@
   </dialog>
 
   <noscript>这个页面需要 JavaScript 来显示行程、运行求解器并连接模型。</noscript>
-  <script type="module" src="./assets/app.js?v=20261231-1751"></script>
+  <script type="module" src="./assets/app.js?v=20261231-1804"></script>
   <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes","githubOAuthClientId":"Ov23li5uf0SgfK2B3Tn4"}</script>
 </body>
 </html>

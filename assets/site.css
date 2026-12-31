@@ -26,6 +26,11 @@
     --dsw-alias-state-warn-primary: #d8b36e;
     --sheet-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
   }
+
+  dialog .web-btn.web-btn-danger,
+  dialog .web-btn.web-btn-danger:hover {
+    color: var(--dsw-alias-bg-base);
+  }
 }
 
 html {
@@ -236,6 +241,12 @@ dialog.sheet::backdrop {
 .sheet-close:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--dsw-alias-label-primary) 45%, #b58b49);
   outline-offset: 2px;
+}
+
+.web-field input[aria-invalid="true"],
+.web-field textarea[aria-invalid="true"],
+.web-field select[aria-invalid="true"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 65%, var(--dsw-alias-border-l2));
 }
 
 .web-form-grid {

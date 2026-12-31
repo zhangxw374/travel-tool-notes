@@ -14,6 +14,8 @@
 const OBJECTIVE_KEYS = new Set(['localTransportCost', 'totalSteps', 'totalMinutes']);
 const MAX_PLACES_PER_STAGE = 8;
 const DEFAULT_OBJECTIVES = ['localTransportCost', 'totalSteps', 'totalMinutes'];
+const DEFAULT_MAX_SEARCH_NODES = 2_000_000;
+const DEFAULT_MAX_SEARCH_MS = 1000;
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -25,6 +27,50 @@ function assert(condition, message) {
 
 function assertFiniteNumber(value, message) {
   assert(typeof value === 'number' && Number.isFinite(value), message);
+}
+
+function monotonicNow() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+function createSearchBudget(options) {
+  const maxSearchNodes = options.maxSearchNodes === undefined ? DEFAULT_MAX_SEARCH_NODES : options.maxSearchNodes;
+  const maxSearchMs = options.maxSearchMs === undefined ? DEFAULT_MAX_SEARCH_MS : options.maxSearchMs;
+  assert(maxSearchNodes === Infinity || (Number.isInteger(maxSearchNodes) && maxSearchNodes >= 0),
+    'options.maxSearchNodes must be a non-negative integer or Infinity');
+  assert(maxSearchMs === Infinity || (typeof maxSearchMs === 'number' && Number.isFinite(maxSearchMs) && maxSearchMs >= 0),
+    'options.maxSearchMs must be a non-negative number or Infinity');
+  const startedAt = monotonicNow();
+  const budget = {
+    maxSearchNodes,
+    maxSearchMs,
+    nodesVisited: 0,
+    limited: false,
+    limitReason: null,
+    elapsedMs: () => Math.max(0, monotonicNow() - startedAt),
+    check() {
+      if (budget.limited) return false;
+      if (budget.nodesVisited >= budget.maxSearchNodes) {
+        budget.limited = true;
+        budget.limitReason = 'maxSearchNodes';
+        return false;
+      }
+      if (budget.elapsedMs() >= budget.maxSearchMs) {
+        budget.limited = true;
+        budget.limitReason = 'maxSearchMs';
+        return false;
+      }
+      return true;
+    },
+    visit() {
+      if (!budget.check()) return false;
+      budget.nodesVisited += 1;
+      return true;
+    },
+  };
+  return budget;
 }
 
 function parseClock(value, label) {
@@ -561,7 +607,7 @@ function visitWithinWindow(place, arrival, dateWeekday, dayOffset = 0) {
   return { ok: true, start, end };
 }
 
-function searchStage({ model, stage, variant, nodes, dateWeekday, dayOffset = 0, stageStart, deadline, travelOptions }) {
+function searchStage({ model, stage, variant, nodes, dateWeekday, dayOffset = 0, stageStart, deadline, travelOptions, search }) {
   const bestByCost = new Map();
   const budget = variant.maxLocalTransport ?? Infinity;
   const currency = model.pricing?.localCurrency ?? 'CNY';
@@ -599,12 +645,14 @@ function searchStage({ model, stage, variant, nodes, dateWeekday, dayOffset = 0,
   }
 
   function finish(currentNode, currentTime, context) {
+    if (!search.check()) return;
     if (overDeadline(currentTime)) return;
     if (!stage.exitNode) {
       record(currentTime, context);
       return;
     }
     for (const option of travelOptions(currentNode, stage.exitNode)) {
+      if (!search.check()) return;
       const cost = context.localTransportCost + option.costLocal;
       if (cost > budget) continue;
       const end = currentTime + option.minutes;
@@ -622,6 +670,7 @@ function searchStage({ model, stage, variant, nodes, dateWeekday, dayOffset = 0,
   }
 
   function visitNext(placeId, previousNode, previousTime, context, option, remainingAfter) {
+    if (!search.check()) return;
     const place = places[placeId];
     const cost = context.localTransportCost + option.costLocal;
     if (cost > budget) return;
@@ -648,10 +697,12 @@ function searchStage({ model, stage, variant, nodes, dateWeekday, dayOffset = 0,
   }
 
   function dfs(currentNode, currentTime, remainingIds, context) {
+    if (!search.visit()) return;
     if (overDeadline(currentTime)) return;
     if (remainingIds.length === 0) {
       if (endPlace) {
         for (const option of travelOptions(currentNode, stage.endPlaceId)) {
+          if (!search.check()) return;
           visitNext(stage.endPlaceId, currentNode, currentTime, context, option, []);
         }
       } else {
@@ -660,14 +711,17 @@ function searchStage({ model, stage, variant, nodes, dateWeekday, dayOffset = 0,
       return;
     }
     for (const nextId of remainingIds) {
+      if (!search.check()) return;
       const others = remainingIds.filter((id) => id !== nextId);
       for (const option of travelOptions(currentNode, nextId)) {
+        if (!search.check()) return;
         visitNext(nextId, currentNode, currentTime, context, option, others);
       }
     }
   }
 
   function start() {
+    if (!search.check()) return;
     let initial = {
       order: [],
       legs: [],
@@ -693,7 +747,7 @@ function searchStage({ model, stage, variant, nodes, dateWeekday, dayOffset = 0,
   }
 
   start();
-  return { bestByCost };
+  return { bestByCost, limited: search.limited, complete: !search.limited };
 }
 
 function transferEvent(transfer) {
@@ -710,6 +764,40 @@ function selectRecommendedVariant(variants, feasibleVariants) {
   const feasibleIds = new Set(feasibleVariants.map((variant) => variant.id));
   const explicit = variants.find((variant) => variant.recommended && feasibleIds.has(variant.id));
   return explicit || feasibleVariants[0];
+}
+
+function combineStageOutcomes(variant, analyses, stageCount) {
+  if (analyses.length !== stageCount) return { state: 'incomplete' };
+  if (analyses.some((item) => item.outcomes.size === 0)) return { state: 'infeasible' };
+  const budget = variant.maxLocalTransport ?? Infinity;
+  let accumulated = new Map([[0, { localTransportCost: 0, totalSteps: 0, totalMinutes: 0, stages: [] }]]);
+  for (const stageAnalysis of analyses) {
+    const next = new Map();
+    for (const base of accumulated.values()) {
+      for (const [cost, stageOutcome] of stageAnalysis.outcomes) {
+        const totalCost = base.localTransportCost + cost;
+        if (totalCost > budget) continue;
+        const candidate = addTotals(base, stageOutcome);
+        const existing = next.get(totalCost);
+        if (!existing || compareTuples(objectiveTuple(variant, candidate), objectiveTuple(variant, existing)) < 0) {
+          next.set(totalCost, candidate);
+        }
+      }
+    }
+    accumulated = next;
+    if (accumulated.size === 0) break;
+  }
+  if (accumulated.size === 0) {
+    return {
+      state: 'infeasible',
+      reason: `No combination of stages fits maxLocalTransport ${variant.maxLocalTransport}.`,
+    };
+  }
+  let best;
+  for (const candidate of accumulated.values()) {
+    if (!best || compareTuples(objectiveTuple(variant, candidate), objectiveTuple(variant, best)) < 0) best = candidate;
+  }
+  return { state: 'feasible', accumulated, best };
 }
 
 export function solveModel(model, options = {}) {
@@ -767,29 +855,58 @@ export function solveModel(model, options = {}) {
     }
   }
 
+  const search = createSearchBudget(options);
   const variantAnalyses = [];
   for (const variant of model.variants) {
+    const nodeStart = search.nodesVisited;
     const analyses = [];
-    for (const stage of model.stages) {
-      const travelOptions = createTravelOptions(model, variant, nodes, index);
-      const timing = stageTiming.get(stage.id);
-      const result = searchStage({
-        model,
-        stage,
-        variant,
-        nodes,
-        dateWeekday: timing.weekday,
-        dayOffset: timing.dayOffset,
-        stageStart: timing.startAbsolute,
-        deadline: stageDeadlines.get(stage.id),
-        travelOptions,
-      });
-      analyses.push({ stageId: stage.id, outcomes: result.bestByCost });
-      if (result.bestByCost.size === 0) {
-        break;
+    let searched = false;
+    let variantLimited = false;
+    if (search.limited) {
+      variantLimited = true;
+    } else {
+      searched = true;
+      for (const stage of model.stages) {
+        if (search.limited) {
+          variantLimited = true;
+          break;
+        }
+        const travelOptions = createTravelOptions(model, variant, nodes, index);
+        const timing = stageTiming.get(stage.id);
+        const result = searchStage({
+          model,
+          stage,
+          variant,
+          nodes,
+          dateWeekday: timing.weekday,
+          dayOffset: timing.dayOffset,
+          stageStart: timing.startAbsolute,
+          deadline: stageDeadlines.get(stage.id),
+          travelOptions,
+          search,
+        });
+        analyses.push({ stageId: stage.id, outcomes: result.bestByCost });
+        if (result.limited) {
+          variantLimited = true;
+          break;
+        }
+        if (result.bestByCost.size === 0) {
+          break;
+        }
       }
     }
-    variantAnalyses.push({ variant, analyses });
+    variantAnalyses.push({
+      variant,
+      analyses,
+      searched,
+      limited: variantLimited || search.limited,
+      nodesVisited: search.nodesVisited - nodeStart,
+    });
+    if (search.limited) break;
+  }
+  for (const variant of model.variants) {
+    if (variantAnalyses.some((item) => item.variant.id === variant.id)) continue;
+    variantAnalyses.push({ variant, analyses: [], searched: false, limited: true, nodesVisited: 0 });
   }
 
   const totalPoints = model.stages.reduce((sum, stage) => sum + stage.places.length, 0);
@@ -804,49 +921,69 @@ export function solveModel(model, options = {}) {
   };
   const stepsRounding = model.stepsRounding ?? 100;
 
+  let feasiblePlanFound = false;
   for (const variant of model.variants) {
     const analysis = variantAnalyses.find((item) => item.variant.id === variant.id);
-    if (analysis.analyses.length !== model.stages.length || analysis.analyses.some((item) => item.outcomes.size === 0)) {
-      const empty = analysis.analyses.find((item) => item.outcomes.size === 0);
-      const stage = modelStageById.get(empty?.stageId);
+    const searched = Boolean(analysis?.searched);
+    const variantComplete = searched && !analysis?.limited;
+    const variantLimited = !variantComplete;
+    const reportBase = {
+      id: variant.id,
+      name: variant.name || variant.id,
+      complete: variantComplete,
+      limited: variantLimited,
+      provenOptimal: false,
+      limitReason: variantLimited ? (search.limitReason ?? 'budget') : null,
+      nodesVisited: analysis?.nodesVisited ?? 0,
+      searched,
+    };
+
+    if (variantLimited) {
+      const combination = searched && analysis.analyses.length === model.stages.length
+        ? combineStageOutcomes(variant, analysis.analyses, model.stages.length)
+        : { state: 'incomplete' };
+      const candidateFound = combination.state === 'feasible';
+      feasiblePlanFound = feasiblePlanFound || candidateFound;
+      const limit = search.limitReason || 'budget';
+      variantReports.push({
+        ...reportBase,
+        feasible: candidateFound ? true : null,
+        reason: candidateFound
+          ? `搜索预算耗尽（${limit}），已找到可行候选但搜索未完成，不能证明最优，因此未返回方案。`
+          : `搜索预算耗尽（${limit}），搜索未完成，不能判定为不可行。`,
+      });
+      continue;
+    }
+
+    const empty = analysis.analyses.find((item) => item.outcomes.size === 0);
+    if (analysis.analyses.length !== model.stages.length || empty) {
       const deadline = empty ? stageDeadlines.get(empty.stageId) : undefined;
       const reason = deadline
         ? `No feasible order for stage "${empty.stageId}" within its opening windows and the ${empty ? modelTransferById.get(deadline.transferId).depart : ''} transfer deadline.`
         : `No feasible order for stage "${empty?.stageId ?? 'unknown'}" within its opening windows.`;
-      variantReports.push({ id: variant.id, name: variant.name || variant.id, feasible: false, reason, stageId: empty?.stageId });
+      variantReports.push({ ...reportBase, feasible: false, reason, stageId: empty?.stageId });
       continue;
     }
-    const budget = variant.maxLocalTransport ?? Infinity;
-    let accumulated = new Map([[0, { localTransportCost: 0, totalSteps: 0, totalMinutes: 0, stages: [] }]]);
-    for (const stageAnalysis of analysis.analyses) {
-      const next = new Map();
-      for (const base of accumulated.values()) {
-        for (const [cost, stageOutcome] of stageAnalysis.outcomes) {
-          const totalCost = base.localTransportCost + cost;
-          if (totalCost > budget) continue;
-          const candidate = addTotals(base, stageOutcome);
-          const existing = next.get(totalCost);
-          if (!existing || compareTuples(objectiveTuple(variant, candidate), objectiveTuple(variant, existing)) < 0) {
-            next.set(totalCost, candidate);
-          }
-        }
-      }
-      accumulated = next;
-      if (accumulated.size === 0) break;
-    }
-    if (accumulated.size === 0) {
+
+    const combination = combineStageOutcomes(variant, analysis.analyses, model.stages.length);
+    if (combination.state !== 'feasible') {
       variantReports.push({
-        id: variant.id,
-        name: variant.name || variant.id,
+        ...reportBase,
         feasible: false,
-        reason: `No combination of stages fits maxLocalTransport ${variant.maxLocalTransport}.`,
+        reason: combination.reason ?? `No combination of stages fits maxLocalTransport ${variant.maxLocalTransport}.`,
       });
       continue;
     }
-    let best;
-    for (const candidate of accumulated.values()) {
-      if (!best || compareTuples(objectiveTuple(variant, candidate), objectiveTuple(variant, best)) < 0) best = candidate;
+    feasiblePlanFound = true;
+    if (search.limited) {
+      variantReports.push({
+        ...reportBase,
+        feasible: true,
+        reason: `该方案搜索已完成，但其他方案搜索受预算限制（${search.limitReason}），整体结果未证明最优，因此未返回方案。`,
+      });
+      continue;
     }
+    const best = combination.best;
     const itinerary = (model.before ?? []).map((event) => attachDay(event, firstStageDay));
     journey.forEach((item, indexInJourney) => {
       if (item.type === 'transfer') {
@@ -912,13 +1049,14 @@ export function solveModel(model, options = {}) {
           };
         }),
         modelVersion: model.version ?? 1,
+        provenOptimal: true,
       },
     };
     plans.push(plan);
     variantReports.push({
-      id: variant.id,
-      name: variant.name || variant.id,
+      ...reportBase,
       feasible: true,
+      provenOptimal: true,
       points: totalPoints,
       steps,
       stepsExact,
@@ -930,12 +1068,26 @@ export function solveModel(model, options = {}) {
 
   const recommendedVariant = selectRecommendedVariant(model.variants, plans.map((plan) => model.variants.find((variant) => variant.id === plan.id)).filter(Boolean));
   const recommendedPlan = recommendedVariant ? plans.find((plan) => plan.id === recommendedVariant.id) : undefined;
+  const searchInfo = {
+    complete: !search.limited,
+    limited: search.limited,
+    provenOptimal: !search.limited && plans.length > 0,
+    limitReason: search.limited ? search.limitReason : null,
+    nodesVisited: search.nodesVisited,
+    maxSearchNodes: search.maxSearchNodes,
+    maxSearchMs: search.maxSearchMs,
+    elapsedMs: Math.round(search.elapsedMs()),
+    feasibleFound: feasiblePlanFound,
+  };
   return {
     totalPoints,
     plans,
     recommendedPlanId: recommendedPlan?.id ?? null,
     itinerary: recommendedPlan?.itinerary ?? [],
     reports: variantReports,
+    search: searchInfo,
+    searchLimited: searchInfo.limited,
+    searchComplete: searchInfo.complete,
   };
 }
 

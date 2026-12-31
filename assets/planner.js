@@ -54,10 +54,32 @@ function formatInteger(value) {
   return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-function dayOfWeek(dateText) {
-  if (typeof dateText !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateText)) return undefined;
+function validIsoDate(dateText) {
+  if (typeof dateText !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateText)) return false;
   const date = new Date(`${dateText}T12:00:00Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date.getUTCDay();
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === dateText;
+}
+
+export function shiftIsoDate(dateText, offset) {
+  if (!validIsoDate(dateText) || !Number.isInteger(offset)) return undefined;
+  const date = new Date(`${dateText}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+export function dateForDay(dateText, day) {
+  if (!Number.isInteger(day) || day < 1) return undefined;
+  return shiftIsoDate(dateText, day - 1);
+}
+
+function dayOfWeek(dateText) {
+  if (!validIsoDate(dateText)) return undefined;
+  const date = new Date(`${dateText}T12:00:00Z`);
+  return date.getUTCDay();
+}
+
+function validateDayNumber(value, label) {
+  assert(Number.isInteger(value) && value >= 1 && value <= 366, `${label} must be an integer from 1 to 366`);
 }
 
 function nodeId(value, label) {
@@ -69,6 +91,7 @@ function validateEvent(event, label) {
   assert(isObject(event), `${label} must be an object`);
   assert(typeof event.time === 'string' && event.time.length > 0, `${label}.time is required`);
   assert(typeof event.title === 'string' && event.title.length > 0, `${label}.title is required`);
+  if (event.day !== undefined) validateDayNumber(event.day, `${label}.day`);
 }
 
 export function validateRouteModel(model) {
@@ -173,6 +196,7 @@ export function validateRouteModel(model) {
     const depart = parseClock(transfer.depart, `transfer "${transfer.id}".depart`);
     const arrive = parseClock(transfer.arrive, `transfer "${transfer.id}".arrive`);
     assert(arrive >= depart, `transfer "${transfer.id}" must arrive after it departs`);
+    if (transfer.day !== undefined) validateDayNumber(transfer.day, `transfer "${transfer.id}".day`);
     transferById.set(transfer.id, transfer);
   }
 
@@ -213,6 +237,7 @@ export function validateRouteModel(model) {
     assert(typeof stage.label === 'string' && stage.label.length > 0, `stage "${stage.id}".label is required`);
     knownNode(stage.entryNode, `stage "${stage.id}".entryNode`);
     parseClock(stage.startAt, `stage "${stage.id}".startAt`);
+    if (stage.day !== undefined) validateDayNumber(stage.day, `stage "${stage.id}".day`);
     assert(Array.isArray(stage.places) && stage.places.length > 0, `stage "${stage.id}".places must be a non-empty array`);
     assert(stage.places.length <= MAX_PLACES_PER_STAGE, `stage "${stage.id}" has ${stage.places.length} places; the exact solver supports at most ${MAX_PLACES_PER_STAGE} per stage`);
     assert(new Set(stage.places).size === stage.places.length, `stage "${stage.id}".places contains duplicates`);
@@ -633,8 +658,49 @@ export function solveModel(model, options = {}) {
   const index = matrixIndex(model);
   const modelTransferById = new Map((model.transfers ?? []).map((transfer) => [transfer.id, transfer]));
   const modelStageById = new Map(model.stages.map((stage) => [stage.id, stage]));
-  const dateWeekday = dayOfWeek(options.date);
   const journey = model.journey;
+  const stageTiming = new Map(model.stages.map((stage) => {
+    const day = stage.day ?? 1;
+    const date = dateForDay(options.date, day);
+    return [stage.id, { day, date, weekday: dayOfWeek(date) }];
+  }));
+  const stageDays = journey.filter((item) => item.type === 'stage').map((item) => stageTiming.get(item.ref).day);
+  const firstStageDay = stageDays[0] ?? 1;
+  const lastStageDay = stageDays[stageDays.length - 1] ?? 1;
+  const attachDay = (event, fallbackDay) => {
+    const day = Number.isInteger(event.day) ? event.day : fallbackDay;
+    const date = dateForDay(options.date, day);
+    return { ...event, day, ...(date ? { date } : {}) };
+  };
+  const transferDays = new Map();
+  journey.forEach((item, indexInJourney) => {
+    if (item.type !== 'transfer') return;
+    const transfer = modelTransferById.get(item.ref);
+    if (Number.isInteger(transfer.day)) {
+      transferDays.set(indexInJourney, transfer.day);
+      return;
+    }
+    let previousDay;
+    let nextDay;
+    for (let indexBefore = indexInJourney - 1; indexBefore >= 0; indexBefore -= 1) {
+      if (journey[indexBefore].type === 'stage') {
+        previousDay = stageTiming.get(journey[indexBefore].ref).day;
+        break;
+      }
+    }
+    for (let indexAfter = indexInJourney + 1; indexAfter < journey.length; indexAfter += 1) {
+      if (journey[indexAfter].type === 'stage') {
+        nextDay = stageTiming.get(journey[indexAfter].ref).day;
+        break;
+      }
+    }
+    // A transfer between different days belongs to the day it leads into; a
+    // same-day transfer stays on that day. Set transfer.day to override.
+    const day = previousDay !== undefined && nextDay !== undefined
+      ? (previousDay === nextDay ? previousDay : nextDay)
+      : (nextDay ?? previousDay ?? 1);
+    transferDays.set(indexInJourney, day);
+  });
   const stageDeadlines = new Map();
   for (let indexInJourney = 0; indexInJourney < journey.length; indexInJourney += 1) {
     const item = journey[indexInJourney];
@@ -650,12 +716,13 @@ export function solveModel(model, options = {}) {
     const analyses = [];
     for (const stage of model.stages) {
       const travelOptions = createTravelOptions(model, variant, nodes, index);
+      const timing = stageTiming.get(stage.id);
       const result = searchStage({
         model,
         stage,
         variant,
         nodes,
-        dateWeekday,
+        dateWeekday: timing.weekday,
         deadline: stageDeadlines.get(stage.id),
         travelOptions,
       });
@@ -722,15 +789,17 @@ export function solveModel(model, options = {}) {
     for (const candidate of accumulated.values()) {
       if (!best || compareTuples(objectiveTuple(variant, candidate), objectiveTuple(variant, best)) < 0) best = candidate;
     }
-    const itinerary = [...(model.before ?? [])];
-    for (const item of journey) {
-      if (item.type === 'transfer') itinerary.push(transferEvent(modelTransferById.get(item.ref)));
-      else {
+    const itinerary = (model.before ?? []).map((event) => attachDay(event, firstStageDay));
+    journey.forEach((item, indexInJourney) => {
+      if (item.type === 'transfer') {
+        itinerary.push(attachDay(transferEvent(modelTransferById.get(item.ref)), transferDays.get(indexInJourney)));
+      } else {
         const stageResult = best.stages.find((stage) => stage.stageId === item.ref);
-        itinerary.push(...stageResult.events);
+        const day = stageTiming.get(item.ref).day;
+        itinerary.push(...stageResult.events.map((event) => attachDay(event, day)));
       }
-    }
-    itinerary.push(...(model.after ?? []));
+    });
+    itinerary.push(...(model.after ?? []).map((event) => attachDay(event, lastStageDay)));
 
     const localTransportCost = best.localTransportCost;
     const localTransportCny = roundTo(localTransportCost * pricing.localToCny, 2);
@@ -775,7 +844,15 @@ export function solveModel(model, options = {}) {
         localTransportCny,
         localCurrency: pricing.localCurrency,
         paidLegs,
-        stageRoutes: best.stages.map((stage) => ({ stageId: stage.stageId, order: [...stage.order] })),
+        stageRoutes: best.stages.map((stage) => {
+          const timing = stageTiming.get(stage.stageId);
+          return {
+            stageId: stage.stageId,
+            order: [...stage.order],
+            day: timing.day,
+            ...(timing.date ? { date: timing.date } : {}),
+          };
+        }),
         modelVersion: model.version ?? 1,
       },
     };

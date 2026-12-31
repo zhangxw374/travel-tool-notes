@@ -1,4 +1,4 @@
-import { solveModel, validateRouteModel } from './planner.js';
+import { shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1450';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1430';
+} from './models.js?v=20261231-1450';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,7 +24,7 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1430';
+} from './sync.js?v=20261231-1450';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -40,6 +40,10 @@ const app = document.getElementById('app');
 const newTripDialog = document.getElementById('new-trip-dialog');
 const newTripForm = document.getElementById('new-trip-form');
 const newTripError = document.getElementById('new-trip-error');
+const newTripKicker = document.getElementById('new-trip-kicker');
+const newTripTitle = document.getElementById('new-trip-title');
+const newTripIntro = document.getElementById('new-trip-intro');
+const newTripSubmit = document.getElementById('new-trip-submit');
 const importDialog = document.getElementById('import-dialog');
 const importForm = document.getElementById('import-form');
 const importFile = document.getElementById('import-file');
@@ -144,6 +148,9 @@ const PLANNING_FIELD_NAMES = [
   'fixedPlans',
 ];
 
+const PLANNING_FORM_FIELD_NAMES = [...PLANNING_FIELD_NAMES, 'preferences'];
+const PLANNING_UPDATE_FIELD_NAMES = [...PLANNING_FORM_FIELD_NAMES, 'travelers'];
+
 const EVIDENCE_STATUS = {
   verified: { label: '官方已核', tone: 'success' },
   user_confirmed: { label: '用户确认', tone: 'brand' },
@@ -182,6 +189,7 @@ let speechBaseText = '';
 let speakingMessageId = null;
 let renameTripId = null;
 let deleteTripId = null;
+let editingTripId = null;
 const pendingAi = new Map();
 const AI_REQUEST_TIMEOUT_MS = 120000;
 const AI_TEST_TIMEOUT_MS = 45000;
@@ -239,6 +247,13 @@ function formatDateTime(value) {
   const date = new Date(value);
   if (!value || Number.isNaN(date.getTime())) return '—';
   return date.toLocaleString('zh-CN', { hour12: false });
+}
+
+function weekdayLabel(dateText) {
+  const date = shiftIsoDate(dateText, 0);
+  if (!date) return '';
+  const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+  return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][weekday] || '';
 }
 
 function isMacauTrip(trip) {
@@ -446,6 +461,64 @@ function planningToConstraints(rawPlanning) {
   add('fixed', '固定安排', [planning.fixedPlans]);
   add('preferences', '其他偏好', [planning.preferences]);
   return constraints;
+}
+
+function planningSummaryFor(destination, days) {
+  const place = String(destination || '').trim();
+  if (!place) return '';
+  return `我想规划${days > 1 ? ` ${days} 天` : ''}的${place}行程。`;
+}
+
+function plannedDaysOf(trip) {
+  if (Number.isInteger(trip?.planning?.days) && trip.planning.days >= 1) return Math.min(30, trip.planning.days);
+  const stageDays = (trip?.routeModel?.stages || []).map((stage) => (Number.isInteger(stage?.day) ? stage.day : 1));
+  return Math.max(1, ...stageDays);
+}
+
+function tripDateDisplay(trip) {
+  const days = plannedDaysOf(trip);
+  const end = days > 1 ? shiftIsoDate(trip?.date, days - 1) : undefined;
+  return end ? `${trip.date} 至 ${end} · ${days} 天` : String(trip?.date || '');
+}
+
+function planningForEditor(trip) {
+  if (trip?.planning) return normalizePlanning(trip.planning);
+  return normalizePlanning({ days: plannedDaysOf(trip), adults: 0 });
+}
+
+function mergePlanningConstraints(existing, previousPlanning, nextPlanning) {
+  const oldGenerated = previousPlanning ? planningToConstraints(previousPlanning) : [];
+  const generated = planningToConstraints(nextPlanning);
+  const usedIds = new Set(generated.map((item) => item.id));
+  const preserved = [];
+  for (const item of Array.isArray(existing) ? existing : []) {
+    if (!item || typeof item !== 'object') continue;
+    const wasGenerated = oldGenerated.some((old) => old.id === item.id && old.label === item.label && old.value === item.value);
+    if (wasGenerated) continue;
+    let id = typeof item.id === 'string' && item.id ? item.id : `constraint-${preserved.length + 1}`;
+    if (usedIds.has(id)) {
+      let suffix = 1;
+      while (usedIds.has(`constraint-${suffix}`)) suffix += 1;
+      id = `constraint-${suffix}`;
+    }
+    usedIds.add(id);
+    preserved.push({ ...item, id });
+  }
+  return [...preserved, ...generated];
+}
+
+function planningPatchFromArgs(args) {
+  const patch = {};
+  for (const key of PLANNING_UPDATE_FIELD_NAMES) {
+    if (Object.prototype.hasOwnProperty.call(args || {}, key) && args[key] !== undefined) patch[key] = args[key];
+  }
+  return patch;
+}
+
+function planningValuesFromForm(formData) {
+  const values = {};
+  for (const name of PLANNING_FORM_FIELD_NAMES) values[name] = formData.get(name);
+  return values;
 }
 
 function normalizeTrip(raw) {
@@ -837,7 +910,7 @@ function sidebarTrips() {
 
 function renderConversationItem(trip) {
   const active = trip.id === selectedTripId;
-  const meta = [trip.destination, trip.date].filter(Boolean).join(' · ');
+  const meta = [trip.destination, tripDateDisplay(trip)].filter(Boolean).join(' · ');
   return `
 <div class="chat-conversation-row${active ? ' is-active' : ''}">
   <button type="button" class="chat-conversation${active ? ' is-active' : ''}" data-action="select-trip" data-trip-id="${esc(trip.id)}" aria-current="${active ? 'true' : 'false'}">
@@ -962,7 +1035,7 @@ function renderTimeline(itinerary) {
   if (!Array.isArray(itinerary) || itinerary.length === 0) {
     return '<div class="tp-empty">暂无逐时行程。</div>';
   }
-  const items = itinerary.map((step) => {
+  const renderStep = (step) => {
     const kind = String(step.kind || 'transfer').replace(/[^a-zA-Z0-9_-]/g, '') || 'transfer';
     const chips = [];
     if (step.stepsFromPrev !== undefined && step.stepsFromPrev !== null) {
@@ -980,8 +1053,39 @@ function renderTimeline(itinerary) {
     ${chips.length ? `<span class="tp-step-steps">${chips.join(' · ')}</span>` : ''}
   </div>
 </li>`;
-  }).join('');
-  return `<ol class="tp-timeline">${items}</ol>`;
+  };
+  if (!itinerary.some((step) => Number.isInteger(step?.day) || step?.date)) {
+    return `<ol class="tp-timeline">${itinerary.map(renderStep).join('')}</ol>`;
+  }
+  const groups = new Map();
+  for (const step of itinerary) {
+    const day = Number.isInteger(step?.day) && step.day >= 1 ? step.day : null;
+    const date = typeof step?.date === 'string' ? step.date : '';
+    const key = day ? `day-${day}` : (date ? `date-${date}` : 'other');
+    if (!groups.has(key)) groups.set(key, { day, date, items: [] });
+    const group = groups.get(key);
+    if (!group.date && date) group.date = date;
+    group.items.push(step);
+  }
+  const ordered = [...groups.values()].sort((left, right) => {
+    if (left.day !== null && right.day !== null) return left.day - right.day;
+    if (left.day !== null) return -1;
+    if (right.day !== null) return 1;
+    return left.date.localeCompare(right.date);
+  });
+  return `<div class="tp-day-groups">${ordered.map((group) => {
+    const title = group.day === null ? '其他安排' : `第 ${group.day} 天`;
+    const weekday = weekdayLabel(group.date);
+    const dateLabel = group.date ? `${group.date}${weekday ? ` ${weekday}` : ''}` : '';
+    return `
+<section class="tp-day-group" aria-label="${esc(`${title}${dateLabel ? ` · ${dateLabel}` : ''}`)}">
+  <h3 class="tp-day-heading">
+    <span class="tp-day-title">${esc(title)}</span>
+    ${dateLabel ? `<time class="tp-day-date" datetime="${esc(group.date)}">${esc(dateLabel)}</time>` : ''}
+  </h3>
+  <ol class="tp-timeline">${group.items.map(renderStep).join('')}</ol>
+</section>`;
+  }).join('')}</div>`;
 }
 
 function renderEvidence(evidence) {
@@ -1213,7 +1317,7 @@ function artifactPanel(trip, macau) {
   if (activeTab === 'itinerary') {
     return `
 <section id="panel-itinerary" role="tabpanel" aria-label="行程">
-  <p class="tp-section-note">时间均为计划值；步数按每步约0.7米估算。</p>
+  <p class="tp-section-note">时间均为计划值；逐日日期按出发日期与路线模型的 day 计算；步数按每步约0.7米估算。</p>
   ${renderTimeline(trip.itinerary)}
 </section>`;
   }
@@ -1447,6 +1551,8 @@ function buildTripContext(trip) {
     : null;
   const itinerary = (Array.isArray(trip.itinerary) ? trip.itinerary : []).slice(0, 80).map((step) => ({
     time: step?.time || '',
+    day: Number.isInteger(step?.day) ? step.day : null,
+    date: step?.date || '',
     title: clipText(step?.title || '', 120),
     detail: clipText(step?.detail || '', 220),
   }));
@@ -1474,6 +1580,7 @@ function buildTripContext(trip) {
     stages: (Array.isArray(trip.routeModel.stages) ? trip.routeModel.stages : []).slice(0, 12).map((stage) => ({
       id: stage?.id || '',
       label: stage?.label || '',
+      day: Number.isInteger(stage?.day) ? stage.day : 1,
       startAt: stage?.startAt || '',
       entryNode: stage?.entryNode || '',
       places: Array.isArray(stage?.places) ? stage.places : [],
@@ -1511,7 +1618,7 @@ function buildAiSystem(trip, { toolsEnabled = true } = {}) {
   const ability = toolsEnabled
     ? [
       '你可以通过工具直接操作当前行程：查看状态与路线模型、新建或更新旅行、校验并导入路线模型、运行本地求解器、记录证据和缺口、切换结果视图；也可以使用 web_search 查询公开网页、get_weather 查询当前及未来最多 7 天天气、map_route 查询步行或驾车距离和预计时间。仅在用户明确要求，或为了完成当前请求确实必要时调用工具；不要擅自反复求解或覆盖路线模型。',
-      '调用工具后，以工具返回的结果为准，不要声称未成功的操作已经完成。新建旅行后你会切换到新行程，后续工具作用于新行程。需要生成或修改 routeModel 时，先调用 get_route_model_guide 查看字段规范和当前模型。',
+      '调用工具后，以工具返回的结果为准，不要声称未成功的操作已经完成。新建旅行后你会切换到新行程，后续工具作用于新行程。需要生成或修改 routeModel 时，先调用 get_route_model_guide 查看字段规范和当前模型。多日行程要为各阶段标注从 1 开始的 day，并让第 1 到 planning.days 天都有安排；出发日期和逐日日期由行程日期与 day 计算。',
       '工具会真实修改用户浏览器里的本机数据。routeModel 里未经核实的坐标、开放时间、交通时间不要写成已核实，可用 add_gap 标出。需要核实外部信息时先搜索，搜索摘要不等于官方核实。',
     ]
     : [
@@ -1617,7 +1724,7 @@ const AI_TOOLS = [
   },
   {
     name: 'get_route_model_guide',
-    description: '读取 routeModel 的字段规范、最小可用示例，以及当前行程已有的完整 routeModel。创建或修改路线模型前先调用。',
+    description: '读取 routeModel 的字段规范、最小可用示例，以及当前行程已有的完整 routeModel。规范包含多日行程的阶段 day 标注与日期计算规则。创建或修改路线模型前先调用。',
     parameters: { type: 'object', properties: {} },
   },
   {
@@ -1671,7 +1778,7 @@ const AI_TOOLS = [
   },
   {
     name: 'update_trip',
-    description: '更新当前行程的名称、目的地、日期、摘要或约束。不会改动路线模型、方案、证据和缺口；日期变更后应调用 run_solver 重新求解。',
+    description: '更新当前行程的名称、目的地、日期、摘要、已保存的规划条件或约束。不会改动路线模型、方案、证据和缺口；日期、目的地或条件变更后，应按需要更新路线模型并调用 run_solver 重新求解。',
     parameters: {
       type: 'object',
       properties: {
@@ -1679,9 +1786,32 @@ const AI_TOOLS = [
         destination: { type: 'string', description: '新的目的地' },
         date: { type: 'string', description: '新的出发日期，格式 YYYY-MM-DD' },
         summary: { type: 'string', description: '新的需求摘要' },
+        days: { type: 'integer', minimum: 1, maximum: 30, description: '新的行程天数，默认保持当前值' },
+        origin: { type: 'string', description: '出发城市或集合点，可选' },
+        adults: { type: 'integer', minimum: 0, maximum: 30, description: '成人数量' },
+        children: { type: 'integer', minimum: 0, maximum: 20, description: '儿童数量' },
+        elderly: { type: 'integer', minimum: 0, maximum: 20, description: '老人数量' },
+        travelersNote: { type: 'string', description: '儿童年龄或同行人行动说明，可选' },
+        arrival: { type: 'string', description: '怎么去、到达方式和时间，可选' },
+        returnBy: { type: 'string', description: '怎么回、最晚结束时间或返程限制，可选' },
+        dailyStart: { type: 'string', description: '每天可出发时间，可选' },
+        dailyEnd: { type: 'string', description: '每天最晚结束时间，可选' },
+        pace: { type: 'string', enum: ['relaxed', 'balanced', 'packed'], description: '旅行节奏：轻松/适中/紧凑' },
+        budget: { type: 'string', description: '总预算或人均预算，可选' },
+        mustSee: { type: 'string', description: '必去或必做，可选' },
+        mustAvoid: { type: 'string', description: '不想去或需要避开的，可选' },
+        interests: { type: 'string', description: '兴趣偏好，可选' },
+        accommodation: { type: 'string', description: '住宿酒店或区域，可选' },
+        diet: { type: 'string', description: '饮食限制或过敏，可选' },
+        mobility: { type: 'string', description: '行动或健康限制，可选' },
+        transport: { type: 'string', description: '当地交通偏好，可选' },
+        walkLimit: { type: 'string', description: '每天最多步行，可选' },
+        fixedPlans: { type: 'string', description: '固定安排或已预约，可选' },
+        preferences: { type: 'string', description: '其他偏好，可选' },
+        travelers: { type: 'string', description: '同行与起点说明，可选；旧字段，优先使用结构化条件' },
         constraints: {
           type: 'array',
-          description: '替换全部约束；传空数组可清空',
+          description: '替换全部现有约束；传空数组可清空。若同时更新结构化条件，会自动补充对应的条件组',
           items: {
             type: 'object',
             properties: {
@@ -1696,7 +1826,7 @@ const AI_TOOLS = [
   },
   {
     name: 'apply_route_model',
-    description: '校验并保存当前行程的完整 routeModel，默认立即运行本地求解器。字段不合法会返回具体错误；会覆盖当前路线模型。请先用 get_route_model_guide 查看规范。',
+    description: '校验并保存当前行程的完整 routeModel，默认立即运行本地求解器。多日行程的阶段要标注 day 并覆盖 planning.days 的每一天，否则求解会返回覆盖缺口。字段不合法会返回具体错误；会覆盖当前路线模型。请先用 get_route_model_guide 查看规范。',
     parameters: {
       type: 'object',
       properties: {
@@ -1826,7 +1956,7 @@ function routeModelGuideText() {
       hotel: { name: '示例出发点', lat: 30.658, lon: 104.06 },
     },
     stages: [
-      { id: 'day1', label: '第一天', entryNode: 'hotel', startAt: '09:00', places: ['p1'] },
+      { id: 'day1', day: 1, label: '第一天', entryNode: 'hotel', startAt: '09:00', places: ['p1'] },
     ],
     journey: [{ type: 'stage', ref: 'day1' }],
     variants: [
@@ -1848,12 +1978,14 @@ function routeModelGuideText() {
     '字段规则：',
     '- version 固定为 1。places 是 id → 地点的对象；每个地点至少包含 name、lat、lon、visitMinutes（非负数字）。可选 window: {opens, closes, lastEntry, closedWeekdays}，时间为 HH:MM，closedWeekdays 用 0-6（0 是周日）。',
     '- depots 是可选的出发点/住宿点对象，每项至少 name、lat、lon；depot id 不能和 place id 相同。',
-    '- stages 是非空数组，每项必须有 id、label、entryNode（某个 place 或 depot 的 id）、startAt（HH:MM）、places（1 到 8 个 place id 的数组）。同一个 place 在所有 stage 中只能出现一次。可以省略 exitNode。',
+    '- stages 是非空数组，每项必须有 id、label、entryNode（某个 place 或 depot 的 id）、startAt（HH:MM）、places（1 到 8 个 place id 的数组）。同一个 place 在所有 stage 中只能出现一次。可以省略 exitNode；可选 day（1 起始整数）表示第几天，省略按第 1 天处理。',
+    '- 多日行程按天排：每个 stage 写 day，1 表示出发日期，之后每天加 1；同一天可以分成多个 stage（重复同一个 day）。本地求解器把第 day 天换算成 trip.date + (day-1)，用该日期的星期检查 closedWeekdays。路线模型必须覆盖行程 planning.days 的每一天（1 到 N 每天至少一个 stage），否则求解会报缺少哪一天。若行程天数或日期改变，也要同步修改 stage.day 后重新求解。',
     '- journey 是非空数组，引用 stage 或 transfer；一个 stage 时通常写 [{"type":"stage","ref":"day1"}]。相邻 stage 之间必须插入 transfer。',
     '- variants 是非空数组，每项必须有 id；allowedModes 必须包含 "walk"，objectives 只能从 localTransportCost、totalSteps、totalMinutes 中选；可选 name、recommended、summary、tradeoffs、maxLocalTransport。',
-    '- 多段行程需要 transfers: [{id, from, to, depart:"HH:MM", arrive:"HH:MM", title?, kind?, detail?}]；from/to 必须是已知节点。legAlternatives 是可选的按 "from>to" 键控的非步行方案数组。',
-    '- 可以额外提供 before/after 事件数组，每项至少 time、title。pricing 可选。',
-    '建议第一次生成时先用一个 stage、步行 allowedModes 和 1 到 8 个地点，确保能通过校验；不要伪造未核实的实时信息。',
+    '- 多段行程需要 transfers: [{id, from, to, depart:"HH:MM", arrive:"HH:MM", day?, title?, kind?, detail?}]；from/to 必须是已知节点。legAlternatives 是可选的按 "from>to" 键控的非步行方案数组。',
+    '- 转场可选 day（1 起始整数）；省略时，同日阶段之间沿用该天，跨天转场归入下一阶段那天。跨天且有歧义时请显式写 day。',
+    '- 可以额外提供 before/after 事件数组，每项至少 time、title，也可选 day；省略时 before 归入第一天、after 归入最后一天。pricing 可选。',
+    '建议第一次生成时先用步行 allowedModes 和 1 到 8 个地点，确保能通过校验；多日行程再为每天加阶段和 day。不要伪造未核实的实时信息。',
   ].join('\n');
 }
 
@@ -1876,9 +2008,7 @@ function evidenceStatusIsValid(value) {
 }
 
 function validDateText(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
-  const parsed = new Date(`${value}T12:00:00Z`);
-  return !Number.isNaN(parsed.getTime());
+  return shiftIsoDate(value, 0) === value;
 }
 
 async function fetchRelayJson(entry, path, timeoutMs, label) {
@@ -2051,6 +2181,9 @@ async function executeAiTool(name, args, entry) {
       else {
         const changed = [];
         let needsSolve = false;
+        const previousPlanning = trip.planning ? normalizePlanning(trip.planning) : null;
+        const wasAutoSummary = Boolean(previousPlanning)
+          && (!trip.summary || trip.summary === planningSummaryFor(trip.destination, previousPlanning.days));
         if (args.title !== undefined) {
           const title = String(args.title || '').trim().slice(0, 80);
           if (!title) throw new Error('行程名称不能为空。');
@@ -2058,7 +2191,7 @@ async function executeAiTool(name, args, entry) {
         }
         if (args.destination !== undefined) {
           const destination = String(args.destination || '').trim();
-          if (trip.destination !== destination) { trip.destination = destination; changed.push('目的地'); }
+          if (trip.destination !== destination) { trip.destination = destination; changed.push('目的地'); needsSolve = true; }
         }
         if (args.date !== undefined) {
           const date = String(args.date || '');
@@ -2084,6 +2217,23 @@ async function executeAiTool(name, args, entry) {
           trip.constraints = constraints;
           changed.push('约束');
         }
+        const planningPatch = planningPatchFromArgs(args);
+        if (Object.keys(planningPatch).length) {
+          const nextPlanning = normalizePlanning({ ...planningForEditor(trip), ...planningPatch });
+          if (!previousPlanning || JSON.stringify(nextPlanning) !== JSON.stringify(previousPlanning)) {
+            trip.planning = nextPlanning;
+            trip.constraints = mergePlanningConstraints(trip.constraints, previousPlanning, nextPlanning);
+            changed.push('规划条件');
+            needsSolve = true;
+          }
+        }
+        if (wasAutoSummary && args.summary === undefined && trip.planning) {
+          const nextSummary = planningSummaryFor(trip.destination, trip.planning.days);
+          if (trip.summary !== nextSummary) {
+            trip.summary = nextSummary;
+            changed.push('摘要');
+          }
+        }
         if (!changed.length) result = fail('没有提供可更新的字段，或新值与当前内容相同。');
         else {
           if (needsSolve) trip.replanRequested = true;
@@ -2092,7 +2242,7 @@ async function executeAiTool(name, args, entry) {
           result = {
             ok: true,
             mutated: true,
-            message: `已更新：${changed.join('、')}。${needsSolve ? '日期已变更，请调用 run_solver 重新求解。' : ''}`,
+            message: `已更新：${changed.join('、')}。${needsSolve ? '行程日期、目的地或规划条件已变更，请按需更新路线模型并调用 run_solver 重新求解。' : ''}`,
             needsSolve,
           };
         }
@@ -2553,7 +2703,7 @@ function render(scrollMode = 'preserve') {
 </div>`;
 
   const draft = drafts[trip.id] || '';
-  const destinationMeta = [trip.destination, trip.date].filter(Boolean).join(' · ');
+  const destinationMeta = [trip.destination, tripDateDisplay(trip)].filter(Boolean).join(' · ');
   const storageLabel = storageOK ? '本机保存' : '仅本次会话';
 
   app.innerHTML = `
@@ -2591,7 +2741,10 @@ function render(scrollMode = 'preserve') {
       <button type="button" class="chat-icon-button" data-action="toggle-sidebar" aria-label="${sidebarOpen ? '收起对话列表' : '打开对话列表'}" aria-expanded="${sidebarOpen}" aria-controls="sidebar-list" title="对话列表">${PANEL_ICON}</button>
       <div class="chat-topbar-title">
         <h1>${esc(trip.title)}</h1>
-        ${destinationMeta ? `<div class="chat-topbar-meta">${esc(destinationMeta)}</div>` : ''}
+        <div class="chat-topbar-sub">
+          ${destinationMeta ? `<div class="chat-topbar-meta">${esc(destinationMeta)}</div>` : ''}
+          <button type="button" class="chat-topbar-edit" data-action="edit-trip" title="编辑行程名称、日期和规划条件"${pending ? ' disabled' : ''}>${EDIT_ICON}<span>编辑条件</span></button>
+        </div>
       </div>
       <span class="chat-topbar-mode" title="路线求解在本机浏览器运行">本地求解器</span>
     </header>
@@ -2749,6 +2902,7 @@ function helpText() {
     '• 重新求解 — 重算当前路线模型',
     '• 查看方案 / 行程 / 地图 / 证据 / 缺口 — 切换结果视图',
     '• 新建旅行 — 打开新行程表单',
+    '• 编辑条件 — 修改当前行程的名称、日期和已保存的旅行条件',
     '• 导入 / 导出 — 本机 JSON 数据',
     '• 模型设置 — 打开模型配置（服务商、模型、API Key）',
     '• 云端同步 — 用 GitHub Token 和同步口令，把行程加密保存到私有 Gist，并支持多设备自动双向合并',
@@ -2769,7 +2923,33 @@ function aiNotConfiguredText() {
   let lead = '当前没有连接 AI 模型。';
   if (ai.reason === 'key') lead = '模型接口已经保存，但当前缺少 API Key。';
   else if (ai.reason === 'incomplete') lead = '模型配置还不完整。';
-  return `${lead}点击左下角「模型」或输入「模型设置」配置自己的 API Key 后，普通问题会交给模型回答。\n\n本地指令仍然可用：重新求解、查看方案、查看行程、查看地图、查看证据、查看缺口、新建旅行、导入、导出、云端同步、帮助。`;
+  return `${lead}点击左下角「模型」或输入「模型设置」配置自己的 API Key 后，普通问题会交给模型回答。\n\n本地指令仍然可用：重新求解、查看方案、查看行程、查看地图、查看证据、查看缺口、新建旅行、编辑条件、导入、导出、云端同步、帮助。`;
+}
+
+function validateRouteForTrip(trip) {
+  validateRouteModel(trip.routeModel);
+  const plannedDays = trip.planning?.days;
+  if (!Number.isInteger(plannedDays)) return;
+  const model = trip.routeModel;
+  const stages = Array.isArray(model.stages) ? model.stages : [];
+  const stageDays = stages.map((stage) => (Number.isInteger(stage.day) ? stage.day : 1));
+  const coveredDays = new Set(stageDays);
+  const referencedDays = [
+    ...stageDays,
+    ...(model.transfers || []).filter((transfer) => Number.isInteger(transfer.day)).map((transfer) => transfer.day),
+    ...['before', 'after'].flatMap((key) => (model[key] || [])
+      .filter((event) => Number.isInteger(event.day))
+      .map((event) => event.day)),
+  ];
+  const overflowDay = referencedDays.find((day) => day > plannedDays);
+  if (overflowDay !== undefined) {
+    throw new Error(`路线模型使用了第 ${overflowDay} 天，但行程只安排了 ${plannedDays} 天。请调整阶段、转场或事件的 day，或修改行程天数。`);
+  }
+  const missingDays = Array.from({ length: plannedDays }, (_, index) => index + 1)
+    .filter((day) => !coveredDays.has(day));
+  if (missingDays.length) {
+    throw new Error(`行程为 ${plannedDays} 天，但路线模型缺少第 ${missingDays.join('、')} 天的阶段。请为每个 stage 设置从 1 开始的 day（同一天可以有多个阶段），确保第 1 到第 ${plannedDays} 天都有安排。`);
+  }
 }
 
 function solveTrip(trip) {
@@ -2786,7 +2966,7 @@ function solveTrip(trip) {
 
   let result;
   try {
-    validateRouteModel(trip.routeModel);
+    validateRouteForTrip(trip);
     result = solveModel(trip.routeModel, { date: trip.date });
   } catch (error) {
     return { ok: false, text: `路线模型无法求解：${String(error?.message || error)}` };
@@ -2863,6 +3043,9 @@ function handleInstruction(trip, text) {
     return { reply: `已切换到「${tab.label}」视图。`, scroll: 'latest' };
   }
 
+  if (/^(编辑条件|修改条件|编辑旅行条件|修改旅行条件|修改行程条件)$/.test(cleaned)) {
+    return { reply: '已打开条件编辑表单。修改后保存，现有路线模型和对话会保留；路线条件变化后需要重新求解。', scroll: 'latest', open: 'edit' };
+  }
   if (/^(新建旅行|新建一趟旅行|新建一趟|新建对话|newtrip|new)$/.test(cleaned)) {
     return { reply: '已打开新建旅行表单。填写后会创建一趟独立的空白行程。', scroll: 'latest', open: 'new' };
   }
@@ -2877,10 +3060,47 @@ function handleInstruction(trip, text) {
 }
 
 function openNewTripDialog() {
+  editingTripId = null;
   newTripForm.reset();
   newTripError.textContent = '';
+  newTripKicker.textContent = 'NEW TRIP';
+  newTripTitle.textContent = '新建一趟旅行';
+  newTripIntro.textContent = '填写你能确定的条件；不确定的可以留空，让 AI 在对话里追问或查证。这里只建立行程档案，不会复制或继承其他行程的日期、同行者、证据和路线。';
+  newTripSubmit.textContent = '创建空白行程';
   newTripDialog.showModal();
   newTripDialog.scrollTop = 0;
+  newTripForm.querySelector('#new-trip-title-input')?.focus();
+}
+
+function openEditTripDialog(trip) {
+  if (!trip) return;
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再编辑条件。', 'error');
+    return;
+  }
+  editingTripId = trip.id;
+  newTripForm.reset();
+  newTripError.textContent = '';
+  const planning = planningForEditor(trip);
+  const fields = newTripForm.elements;
+  fields.namedItem('title').value = trip.title;
+  fields.namedItem('destination').value = trip.destination || '';
+  fields.namedItem('date').value = trip.date;
+  for (const name of PLANNING_FORM_FIELD_NAMES) {
+    const field = fields.namedItem(name);
+    if (field) field.value = String(planning[name] ?? '');
+  }
+  newTripKicker.textContent = 'EDIT TRIP';
+  newTripTitle.textContent = '编辑旅行条件';
+  newTripIntro.textContent = '修改行程名称、日期和已保存的规划条件。保存后保留现有路线模型、方案、证据和对话；路线条件、目的地或日期变化后需要重新求解。';
+  newTripSubmit.textContent = '保存条件';
+  if (isNarrow() && sidebarOpen) {
+    sidebarOpen = false;
+    render('preserve');
+  }
+  newTripDialog.showModal();
+  newTripDialog.scrollTop = 0;
+  newTripForm.querySelector('#new-trip-title-input')?.focus();
 }
 
 function openImportDialog() {
@@ -2999,6 +3219,7 @@ function sendChatMessage(overrideText) {
     const saved = persistState();
     render(outcome.scroll || 'latest');
     if (outcome.open === 'new') openNewTripDialog();
+    else if (outcome.open === 'edit') openEditTripDialog(trip);
     else if (outcome.open === 'import') openImportDialog();
     else if (outcome.open === 'model') openModelDialog();
     else if (outcome.open === 'sync') openSyncDialog();
@@ -3064,7 +3285,7 @@ function createTripFromValues(values) {
   }
   const summary = String(values?.summary || '').trim()
     || (hasStructuredPlanning
-      ? (destination ? `我想规划${planning.days > 1 ? ` ${planning.days} 天` : ''}的${destination}行程。` : '')
+      ? planningSummaryFor(destination, planning.days)
       : [travelers ? `同行与起点：${travelers}` : '', preferences ? `偏好与约束：${preferences}` : ''].filter(Boolean).join('；'));
   const now = new Date().toISOString();
 
@@ -3103,36 +3324,89 @@ function createBlankTrip(formData) {
     title: formData.get('title'),
     date: formData.get('date'),
     destination: formData.get('destination'),
-    days: formData.get('days'),
-    origin: formData.get('origin'),
-    adults: formData.get('adults'),
-    children: formData.get('children'),
-    elderly: formData.get('elderly'),
-    travelersNote: formData.get('travelersNote'),
-    arrival: formData.get('arrival'),
-    returnBy: formData.get('returnBy'),
-    dailyStart: formData.get('dailyStart'),
-    dailyEnd: formData.get('dailyEnd'),
-    pace: formData.get('pace'),
-    budget: formData.get('budget'),
-    mustSee: formData.get('mustSee'),
-    mustAvoid: formData.get('mustAvoid'),
-    interests: formData.get('interests'),
-    accommodation: formData.get('accommodation'),
-    diet: formData.get('diet'),
-    mobility: formData.get('mobility'),
-    transport: formData.get('transport'),
-    walkLimit: formData.get('walkLimit'),
-    fixedPlans: formData.get('fixedPlans'),
-    preferences: formData.get('preferences'),
+    ...planningValuesFromForm(formData),
   });
+}
+
+function updateTripFromForm(trip, formData) {
+  const title = String(formData.get('title') || '').trim().slice(0, 80);
+  const destination = String(formData.get('destination') || '').trim().slice(0, 80);
+  const date = String(formData.get('date') || '');
+  if (!title) throw new Error('请填写行程名称。');
+  if (!validDateText(date)) throw new Error('请填写有效的日期。');
+
+  const previousPlanning = trip.planning ? normalizePlanning(trip.planning) : null;
+  const nextPlanning = normalizePlanning({
+    ...normalizePlanning(planningValuesFromForm(formData)),
+    travelers: previousPlanning?.travelers || '',
+  });
+  const changed = [];
+  let needsSolve = false;
+  const summaryWasAuto = Boolean(previousPlanning)
+    && (!trip.summary || trip.summary === planningSummaryFor(trip.destination, previousPlanning.days));
+
+  if (trip.title !== title) {
+    trip.title = title;
+    changed.push('名称');
+  }
+  if (trip.destination !== destination) {
+    trip.destination = destination;
+    changed.push('目的地');
+    needsSolve = true;
+  }
+  if (trip.date !== date) {
+    trip.date = date;
+    changed.push('日期');
+    needsSolve = true;
+  }
+  if (!previousPlanning || JSON.stringify(previousPlanning) !== JSON.stringify(nextPlanning)) {
+    trip.planning = nextPlanning;
+    trip.constraints = mergePlanningConstraints(trip.constraints, previousPlanning, nextPlanning);
+    changed.push('规划条件');
+    needsSolve = true;
+  }
+  if (summaryWasAuto) {
+    const nextSummary = planningSummaryFor(trip.destination, nextPlanning.days);
+    if (trip.summary !== nextSummary) {
+      trip.summary = nextSummary;
+      changed.push('摘要');
+    }
+  }
+  if (!changed.length) return { trip, changed, needsSolve: false };
+  if (needsSolve) trip.replanRequested = true;
+  touchTrip(trip);
+  return { trip, changed, needsSolve };
 }
 
 async function handleNewTripSubmit(event) {
   event.preventDefault();
   newTripError.textContent = '';
   try {
-    const trip = createBlankTrip(new FormData(newTripForm));
+    const formData = new FormData(newTripForm);
+    if (editingTripId) {
+      const trip = workspace.trips.find((item) => item.id === editingTripId);
+      if (!trip) throw new Error('没有找到要编辑的行程。');
+      const outcome = updateTripFromForm(trip, formData);
+      if (!outcome.changed.length) {
+        newTripDialog.close();
+        showToast('没有改动。');
+        return;
+      }
+      clearAiUndo();
+      newTripDialog.close();
+      const saved = persistState();
+      render('preserve');
+      app.querySelector('#composer-input')?.focus();
+      const message = outcome.needsSolve
+        ? (trip.routeModel
+          ? '已保存条件。现有路线可能已不匹配，请重新求解；若天数或日期已变，需要先让 AI 更新路线模型的 day 标注。'
+          : '已保存条件。之后可以让 AI 按新条件生成路线模型并求解。')
+        : `已保存「${trip.title}」的条件。`;
+      showToast(message, saved ? 'info' : 'error');
+      if (!saved) showToast('已保存，但当前浏览器无法本地保存；刷新后会丢失。', 'error');
+      return;
+    }
+    const trip = createBlankTrip(formData);
     clearAiUndo();
     newTripForm.reset();
     newTripDialog.close();
@@ -4230,6 +4504,7 @@ function wireStaticUi() {
   });
   renameTripDialog.addEventListener('close', () => { renameTripId = null; });
   deleteTripDialog.addEventListener('close', () => { deleteTripId = null; });
+  newTripDialog.addEventListener('close', () => { editingTripId = null; });
   importFile.addEventListener('change', async () => {
     const file = importFile.files?.[0];
     if (!file) return;
@@ -4279,6 +4554,9 @@ function wireStaticUi() {
       openDeleteTripDialog(actionButton.getAttribute('data-trip-id') || '');
     } else if (action === 'new-trip') {
       openNewTripDialog();
+    } else if (action === 'edit-trip') {
+      const trip = currentTrip();
+      if (trip) openEditTripDialog(trip);
     } else if (action === 'import') {
       openImportDialog();
     } else if (action === 'export') {

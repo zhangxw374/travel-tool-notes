@@ -97,6 +97,10 @@
 .tp-step-title{font-size:14px;font-weight:650;line-height:1.5}
 .tp-step-detail{font-size:12px;line-height:1.65;color:var(--tp-muted);margin:3px 0 0}
 .tp-step-steps{display:inline-block;font-size:11px;font-weight:600;color:var(--tp-muted);margin-top:5px;padding:1px 6px;border-radius:3px;background:color-mix(in srgb,var(--tp-jade) 8%,transparent);white-space:nowrap}
+.tp-day-group + .tp-day-group{margin-top:22px}
+.tp-day-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:0 0 10px;padding-bottom:8px;color:var(--tp-ink);border-bottom:1px solid var(--tp-line)}
+.tp-day-title{font-size:13px;font-weight:700;letter-spacing:.02em}
+.tp-day-date{color:var(--tp-muted);font-size:11px;font-weight:600;letter-spacing:.04em;font-variant-numeric:tabular-nums}
 .tp-section-note{font-size:12px;line-height:1.7;color:var(--tp-muted);margin:0 0 14px}
 .tp-evidence{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .tp-evidence-item{border:1px solid var(--tp-line);border-radius:3px;background:var(--tp-surface);padding:16px;min-width:0}

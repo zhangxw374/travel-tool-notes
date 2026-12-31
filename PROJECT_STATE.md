@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：按 GitHub OAuth 设备码登录 + 私有 Gist 方案，实现完整账号登录和自动双向同步。
-- 当前交付状态：自动双向同步、删除墓碑和冲突合并已实现并发布；GitHub OAuth 登录尚未接入，等待用户创建 GitHub OAuth App 并提供公开的 Client ID（不需要 Client Secret）。
+- 当前交付状态：自动双向同步、删除墓碑和冲突合并已实现并发布；另补充了地图视图和 AI 回复链接化。GitHub OAuth 登录尚未接入，等待用户创建 GitHub OAuth App 并提供公开的 Client ID（不需要 Client Secret）。
 - 验收标准：自动同步能在远端/本机新增、修改、删除行程时双向合并；删除墓碑生效；对话按消息 id 合并；390/360 px 布局不溢出；OAuth 登录在拿到 Client ID 后另行实现和验证。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、Supabase 独立账号、通用地图可视化、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key 或真实 GitHub Token；GitHub Pages 从 `gh-pages` 根目录发布；页面为无构建步骤的静态 ES Modules。
@@ -24,13 +24,13 @@
 ## 3. 当前计划与进度
 
 - 方案：使用自动双向合并（本地变更延迟上传；打开页面、聚焦和约每 30 秒拉取合并）和删除墓碑；OAuth 登录计划采用 GitHub Device Flow，浏览器通过现有 Railway 中转申请设备码和轮询令牌，Client ID 公开，不需要 Client Secret。
-- 已完成：工作区 schema 扩展 `deletedTrips`；Trip 删除/导入/新建/重命名的时间戳与墓碑维护；`mergeWorkspaces` 合并逻辑；自动同步调度、焦点/可见性/轮询触发器；同步对话框文案；文档更新和缓存版本刷新。
+- 已完成：工作区 schema 扩展 `deletedTrips`；Trip 删除/导入/新建/重命名的时间戳与墓碑维护；`mergeWorkspaces` 合并逻辑；自动同步调度、焦点/可见性/轮询触发器；同步对话框文案；地图标签（SVG 站点路线示意、阶段与转场图例）；AI 链接化；文档更新和缓存版本刷新。
 - 进行中：等待用户提供 GitHub OAuth App Client ID，随后接入 OAuth 设备码登录。
 - 下一步（1–3 个具体动作）：用户创建 OAuth App 并勾选 Enable Device Flow 后，提供 Client ID；接入中转的 device-code/token 端点和登录/退出 UI；用模拟 GitHub OAuth 响应和真实 Client ID 分别验证。
 
 ## 4. 改动范围
 
-- 修改文件：`assets/app.js`、`assets/sync.js`、`index.html`、`README.md`、`PROJECT_STATE.md`。
+- 修改文件：`assets/app.js`、`assets/sync.js`、`assets/chat.css`、`index.html`、`README.md`、`PROJECT_STATE.md`。
 - 新增文件：无。
 - 未提交 / 未合并内容：本状态文件将在功能提交后单独提交。
 - 其他未完成改动：OAuth 登录代码尚未开始；Railway 中转本次未修改。
@@ -46,7 +46,9 @@
 | 自动同步：本机新建/删除 | Playwright；新建「本地自动同步」再删除 | 通过 | 约 5 秒内模拟 Gist 出现并移除 `trip-20270303`，两边墓碑一致 |
 | 自动同步：对话合并 | Node 合并单元测试 | 通过 | 本地消息 m1 和云端消息 m2 合并为 m1,m2，按时间排序 |
 | 控制台 | Playwright 自动同步测试后检查 | 通过 | 0 个错误/警告 |
-| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | `index.html`、`app.js`、`sync.js` 哈希一致；资源版本引用为 `20261231-1230` |
+| 地图视图 | Playwright 打开澳门示例的地图标签 | 通过 | 17 个标记、2 条阶段线、3 段转场、图例和首选方案说明存在；360 px 下无横向溢出 |
+| 链接化 | 向对话注入含 URL 和中英文标点的消息并重载 | 通过 | 仅 http(s) URL 变成新标签页链接，中文标点不并入 URL，无 HTML 注入 |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 资源版本引用为 `20261231-1240`；功能提交后核对页面状态 |
 | 兼容性 | 上一阶段验证记录 | 通过 | AI 工具、单步撤销、天气/路线、图片、语音入口、模型自检保持可用；本轮仅改同步相关逻辑 |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
@@ -74,7 +76,7 @@
 
 ## 9. 相关文档与链接
 
-- 线上预览：https://zhangxw374.github.io/travel-tool-notes/?refresh=4
+- 线上预览：https://zhangxw374.github.io/travel-tool-notes/?refresh=5
 - 仓库：https://github.com/zhangxw374/travel-tool-notes
 - GitHub OAuth App 创建：https://github.com/settings/applications/new
 - GitHub OAuth 设备流文档：https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow

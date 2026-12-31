@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1230';
+} from './models.js?v=20261231-1240';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -23,7 +23,7 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1230';
+} from './sync.js?v=20261231-1240';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -91,8 +91,18 @@ const modelClearButton = document.getElementById('model-clear-btn');
 const TABS = [
   { id: 'plans', label: '方案' },
   { id: 'itinerary', label: '行程' },
+  { id: 'map', label: '地图' },
   { id: 'evidence', label: '证据' },
   { id: 'gaps', label: '缺口' },
+];
+
+const MAP_STAGE_COLORS = [
+  'var(--tp-brass)',
+  'var(--tp-jade)',
+  'var(--tp-clay)',
+  '#6b7f99',
+  '#8a6fa8',
+  '#7a8a4b',
 ];
 
 const EVIDENCE_STATUS = {
@@ -149,6 +159,32 @@ function probeStorage() {
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => HTML_ESCAPES[character]);
+}
+
+function linkifyText(value) {
+  const text = String(value ?? '');
+  const pattern = /https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+/gi;
+  let result = '';
+  let cursor = 0;
+  for (const match of text.matchAll(pattern)) {
+    result += esc(text.slice(cursor, match.index));
+    let url = match[0];
+    let trailing = '';
+    while (/[.,;:!?。，；：！？）】]$/.test(url)) {
+      trailing = url.slice(-1) + trailing;
+      url = url.slice(0, -1);
+    }
+    if (url.length > 8) {
+      const safeUrl = esc(url);
+      result += `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeUrl}</a>`;
+    } else {
+      result += esc(url);
+    }
+    result += esc(trailing);
+    cursor = match.index + match[0].length;
+  }
+  result += esc(text.slice(cursor));
+  return result;
 }
 
 function formatSteps(value) {
@@ -846,7 +882,188 @@ function renderGaps(gaps) {
 </div>`;
 }
 
+function preferredPlanOf(trip) {
+  const plans = Array.isArray(trip.plans) ? trip.plans : [];
+  return plans.find((plan) => plan && plan.id === trip.recommendedPlanId)
+    || plans.find((plan) => plan?.recommended)
+    || plans[0]
+    || null;
+}
+
+function routeMapNode(trip, id) {
+  const routeModel = trip.routeModel;
+  const node = routeModel?.places?.[id] || routeModel?.depots?.[id];
+  if (!node || !Number.isFinite(node.lat) || !Number.isFinite(node.lon)) return null;
+  return { id, name: String(node.name || id), lat: node.lat, lon: node.lon };
+}
+
+function buildRouteMapData(trip, plan) {
+  const routeModel = trip.routeModel;
+  const stageRoutes = Array.isArray(plan?.solver?.stageRoutes) ? plan.solver.stageRoutes : [];
+  if (!routeModel || !stageRoutes.length) return null;
+  const markerMap = new Map();
+  const markers = [];
+  const addMarker = (node, color) => {
+    if (!markerMap.has(node.id)) {
+      const marker = { ...node, number: markers.length + 1, color };
+      markerMap.set(node.id, marker);
+      markers.push(marker);
+    }
+    return markerMap.get(node.id);
+  };
+  const stages = [];
+  stageRoutes.forEach((stageRoute, stageIndex) => {
+    const stage = (routeModel.stages || []).find((item) => item.id === stageRoute.stageId);
+    if (!stage) return;
+    const sequence = [stage.entryNode, ...(Array.isArray(stageRoute.order) ? stageRoute.order : []), stage.exitNode]
+      .filter(Boolean);
+    const points = [];
+    for (const nodeId of sequence) {
+      if (points.length && points[points.length - 1].id === nodeId) continue;
+      const node = routeMapNode(trip, nodeId);
+      if (!node) continue;
+      points.push(addMarker(node, MAP_STAGE_COLORS[stageIndex % MAP_STAGE_COLORS.length]));
+    }
+    if (points.length) stages.push({
+      id: stage.id,
+      label: String(stage.label || stage.id),
+      points,
+    });
+  });
+  if (!stages.length) return null;
+  const transfers = [];
+  for (const journeyItem of Array.isArray(routeModel.journey) ? routeModel.journey : []) {
+    if (journeyItem?.type !== 'transfer') continue;
+    const transfer = (routeModel.transfers || []).find((item) => item.id === journeyItem.ref);
+    if (!transfer) continue;
+    const from = routeMapNode(trip, transfer.from);
+    const to = routeMapNode(trip, transfer.to);
+    if (!from || !to) continue;
+    transfers.push({
+      id: transfer.id,
+      title: String(transfer.title || `${from.name} → ${to.name}`),
+      from: addMarker(from, 'var(--tp-muted)'),
+      to: addMarker(to, 'var(--tp-muted)'),
+    });
+  }
+  const allPoints = [
+    ...stages.flatMap((stage) => stage.points),
+    ...transfers.flatMap((transfer) => [transfer.from, transfer.to]),
+  ];
+  const uniquePoints = [...new Map(allPoints.map((point) => [point.id, point])).values()];
+  const minLat = Math.min(...uniquePoints.map((point) => point.lat));
+  const maxLat = Math.max(...uniquePoints.map((point) => point.lat));
+  const cosLat = Math.cos(((minLat + maxLat) / 2) * Math.PI / 180);
+  const xValues = uniquePoints.map((point) => point.lon * cosLat);
+  const minX = Math.min(...xValues);
+  const maxX = Math.max(...xValues);
+  const rangeX = Math.max(maxX - minX, 1e-6);
+  const rangeY = Math.max(maxLat - minLat, 1e-6);
+  const width = 760;
+  const height = 400;
+  const padding = 44;
+  const scale = Math.min((width - padding * 2) / rangeX, (height - padding * 2) / rangeY);
+  const xOffset = padding + (width - padding * 2 - rangeX * scale) / 2;
+  const yOffset = padding + (height - padding * 2 - rangeY * scale) / 2;
+  const project = (point) => ({
+    x: xOffset + (point.lon * cosLat - minX) * scale,
+    y: yOffset + (maxLat - point.lat) * scale,
+  });
+  const projectedMarkers = markers.map((marker) => ({ ...marker, ...project(marker) }));
+  const projectedById = new Map(projectedMarkers.map((marker) => [marker.id, marker]));
+  return {
+    width,
+    height,
+    markers: projectedMarkers,
+    stages: stages.map((stage) => ({
+      ...stage,
+      points: stage.points.map((point) => projectedById.get(point.id)).filter(Boolean),
+    })),
+    transfers: transfers.map((transfer) => ({
+      ...transfer,
+      from: projectedById.get(transfer.from.id),
+      to: projectedById.get(transfer.to.id),
+    })).filter((transfer) => transfer.from && transfer.to),
+  };
+}
+
+function renderRouteMap(trip) {
+  const plan = preferredPlanOf(trip);
+  if (!trip.routeModel) {
+    return `
+<section id="panel-map" role="tabpanel" aria-label="地图">
+  <div class="tp-empty tp-empty-guide">
+    <strong>还没有路线</strong>
+    <p>这趟旅行还没有路线模型。导入 routeModel，或让 AI 生成并求解后，这里会显示站点和路线示意图。</p>
+  </div>
+</section>`;
+  }
+  if (!plan) {
+    return `
+<section id="panel-map" role="tabpanel" aria-label="地图">
+  <div class="tp-empty tp-empty-guide">
+    <strong>还没有可绘制的方案</strong>
+    <p>当前路线模型还没有求解结果。输入“重新求解”后即可查看首选方案的站点顺序。</p>
+  </div>
+</section>`;
+  }
+  const data = buildRouteMapData(trip, plan);
+  if (!data) {
+    return `
+<section id="panel-map" role="tabpanel" aria-label="地图">
+  <div class="tp-empty tp-empty-guide">
+    <strong>这个方案缺少可绘制的站点顺序</strong>
+    <p>路线模型里有坐标，但当前方案没有可用的阶段途经顺序。请重新求解或检查 routeModel。</p>
+  </div>
+</section>`;
+  }
+  const pointList = (points) => points.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ');
+  const stagePaths = data.stages.map((stage, index) => (
+    `<polyline class="tp-map-route" points="${pointList(stage.points)}" style="stroke:${MAP_STAGE_COLORS[index % MAP_STAGE_COLORS.length]}"/>`
+  )).join('');
+  const transferPaths = data.transfers.map((transfer) => (
+    `<line class="tp-map-transfer" x1="${transfer.from.x.toFixed(1)}" y1="${transfer.from.y.toFixed(1)}" x2="${transfer.to.x.toFixed(1)}" y2="${transfer.to.y.toFixed(1)}"/>`
+  )).join('');
+  const pins = data.markers.map((marker) => `
+    <g class="tp-map-pin" style="--map-color:${marker.color}">
+      <title>${esc(marker.name)}</title>
+      <circle cx="${marker.x.toFixed(1)}" cy="${marker.y.toFixed(1)}" r="12"/>
+      <text x="${marker.x.toFixed(1)}" y="${(marker.y + 3.7).toFixed(1)}" text-anchor="middle">${marker.number}</text>
+    </g>`).join('');
+  const stageLegend = data.stages.map((stage, index) => `
+    <div class="tp-map-legend-row">
+      <span class="tp-map-swatch" style="background:${MAP_STAGE_COLORS[index % MAP_STAGE_COLORS.length]}"></span>
+      <b>${esc(stage.label)}</b>
+      <span>${stage.points.map((point) => `${point.number} ${esc(point.name)}`).join(' → ')}</span>
+    </div>`).join('');
+  const transferLegend = data.transfers.length
+    ? `<div class="tp-map-legend-row is-transfer">
+        <span class="tp-map-swatch is-dashed"></span>
+        <b>转场</b>
+        <span>${data.transfers.map((transfer) => esc(transfer.title)).join('；')}</span>
+      </div>`
+    : '';
+  return `
+<section id="panel-map" role="tabpanel" aria-label="地图">
+  <p class="tp-section-note">路线示意图：站点按经纬度投影，连线和虚线只表示站点顺序与相对方位，不代表实际街道、步行距离或实时路况。首选方案：${esc(plan.name || plan.id || '')}。</p>
+  <div class="tp-map-wrap">
+    <svg class="tp-route-map" viewBox="0 0 ${data.width} ${data.height}" role="img" aria-label="当前行程首选方案的站点路线示意图">
+      <rect class="tp-map-bg" x="0" y="0" width="${data.width}" height="${data.height}" rx="14"/>
+      ${transferPaths}
+      ${stagePaths}
+      ${pins}
+    </svg>
+  </div>
+  <div class="tp-map-legend">
+    ${stageLegend}
+    ${transferLegend}
+    <p class="tp-map-note">真实距离、时间和跨区路线请用 AI 的路线查询或地图应用；本视图用于检查站点相对位置与顺序。</p>
+  </div>
+</section>`;
+}
+
 function artifactPanel(trip, macau) {
+  if (activeTab === 'map') return renderRouteMap(trip);
   if (activeTab === 'itinerary') {
     return `
 <section id="panel-itinerary" role="tabpanel" aria-label="行程">
@@ -939,7 +1156,7 @@ function renderStoredChat(trip, artifactHtml, lastAssistantIndex) {
         : '';
       return `
 <div class="chat-row chat-row-user">
-  <div class="chat-user-bubble"><p class="chat-text">${esc(message.text || '')}</p>${imageNote}</div>
+  <div class="chat-user-bubble"><p class="chat-text">${linkifyText(message.text || '')}</p>${imageNote}</div>
 </div>`;
     }
     const statusLabel = message.meta?.status === 'error'
@@ -961,7 +1178,7 @@ function renderStoredChat(trip, artifactHtml, lastAssistantIndex) {
 <article class="chat-row chat-row-assistant">
   <div class="chat-avatar" aria-hidden="true">${COMPASS_MARK}</div>
   <div class="chat-assistant-body">
-    <p class="chat-text">${esc(message.text || '')}</p>
+    <p class="chat-text">${linkifyText(message.text || '')}</p>
     ${aiActions}
     ${aiMeta}
     ${index === lastAssistantIndex ? artifactHtml : ''}
@@ -1364,11 +1581,11 @@ const AI_TOOLS = [
   },
   {
     name: 'switch_view',
-    description: '切换当前页面的结果视图。用户要求查看方案、行程、证据或缺口时使用。',
+    description: '切换当前页面的结果视图。用户要求查看方案、行程、地图、证据或缺口时使用。',
     parameters: {
       type: 'object',
       properties: {
-        view: { type: 'string', enum: ['plans', 'itinerary', 'evidence', 'gaps'] },
+        view: { type: 'string', enum: ['plans', 'itinerary', 'map', 'evidence', 'gaps'] },
       },
       required: ['view'],
     },
@@ -1817,7 +2034,7 @@ async function executeAiTool(name, args, entry) {
         }
       }
     } else if (name === 'switch_view') {
-      if (!TABS.some((tab) => tab.id === args.view)) result = fail('视图只能是 plans、itinerary、evidence 或 gaps。');
+      if (!TABS.some((tab) => tab.id === args.view)) result = fail('视图只能是 plans、itinerary、map、evidence 或 gaps。');
       else {
         activeTab = args.view;
         result = { ok: true, mutated: false, message: `已切换到「${TABS.find((tab) => tab.id === args.view).label}」视图。` };
@@ -2334,7 +2551,7 @@ function helpText() {
   return [
     ai.ready ? '可用的是本地指令和已配置的大模型：' : '可用的是本地指令；另可在「模型」中接入自己的大模型：',
     '• 重新求解 — 重算当前路线模型',
-    '• 查看方案 / 行程 / 证据 / 缺口 — 切换结果视图',
+    '• 查看方案 / 行程 / 地图 / 证据 / 缺口 — 切换结果视图',
     '• 新建旅行 — 打开新行程表单',
     '• 导入 / 导出 — 本机 JSON 数据',
     '• 模型设置 — 打开模型配置（服务商、模型、API Key）',
@@ -2356,7 +2573,7 @@ function aiNotConfiguredText() {
   let lead = '当前没有连接 AI 模型。';
   if (ai.reason === 'key') lead = '模型接口已经保存，但当前缺少 API Key。';
   else if (ai.reason === 'incomplete') lead = '模型配置还不完整。';
-  return `${lead}点击左下角「模型」或输入「模型设置」配置自己的 API Key 后，普通问题会交给模型回答。\n\n本地指令仍然可用：重新求解、查看方案、查看行程、查看证据、查看缺口、新建旅行、导入、导出、云端同步、帮助。`;
+  return `${lead}点击左下角「模型」或输入「模型设置」配置自己的 API Key 后，普通问题会交给模型回答。\n\n本地指令仍然可用：重新求解、查看方案、查看行程、查看地图、查看证据、查看缺口、新建旅行、导入、导出、云端同步、帮助。`;
 }
 
 function solveTrip(trip) {
@@ -2435,7 +2652,7 @@ function handleInstruction(trip, text) {
     };
   }
 
-  const view = cleaned.match(/^(?:查看|打开|切换到|切到|看看|show)?(方案|行程|证据|缺口)$/);
+  const view = cleaned.match(/^(?:查看|打开|切换到|切到|看看|show)?(方案|行程|地图|证据|缺口)$/);
   if (view) {
     const tab = TABS.find((item) => item.label === view[1]);
     const hasArtifact = Boolean(trip.routeModel)

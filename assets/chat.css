@@ -553,6 +553,12 @@ body {
   white-space: pre-wrap;
 }
 
+.chat-text a {
+  color: var(--tp-brass);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .chat-user-bubble .chat-text {
   font-size: 14px;
   line-height: 1.75;
@@ -785,6 +791,110 @@ body {
 .chat-result-card .tp-meta {
   font-size: 10px;
   line-height: 1.5;
+}
+
+.tp-map-wrap {
+  margin-top: 12px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--tp-paper) 86%, transparent);
+  border: 1px solid var(--tp-line);
+  border-radius: 14px;
+}
+
+.tp-route-map {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.tp-route-map text {
+  font-family: inherit;
+}
+
+.tp-map-bg {
+  fill: var(--tp-paper);
+  stroke: var(--tp-line);
+  stroke-width: 1;
+}
+
+.tp-map-route {
+  fill: none;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+}
+
+.tp-map-transfer {
+  fill: none;
+  stroke: var(--tp-muted);
+  stroke-width: 2;
+  stroke-dasharray: 6 6;
+  opacity: 0.7;
+}
+
+.tp-map-pin circle {
+  fill: var(--tp-surface);
+  stroke: var(--map-color, var(--tp-brass));
+  stroke-width: 2.4;
+}
+
+.tp-map-pin text {
+  fill: var(--tp-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.tp-map-legend {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.tp-map-legend-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  color: var(--tp-muted);
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+.tp-map-legend-row b {
+  flex: 0 0 auto;
+  color: var(--tp-ink);
+  font-weight: 650;
+}
+
+.tp-map-legend-row > span:last-child {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tp-map-swatch {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  margin-top: 4px;
+  border-radius: 50%;
+}
+
+.tp-map-swatch.is-dashed {
+  width: 14px;
+  height: 0;
+  margin-top: 8px;
+  background: transparent;
+  border-top: 2px dashed var(--tp-muted);
+  border-radius: 0;
+}
+
+.tp-map-note {
+  margin: 0;
+  color: var(--tp-muted);
+  font-size: 10.5px;
+  line-height: 1.6;
 }
 
 .chat-result-card [role="tabpanel"] {

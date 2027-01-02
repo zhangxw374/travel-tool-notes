@@ -1459,6 +1459,7 @@ body {
 /* Toast */
 
 #toast-root {
+  /* #toast-root is outside .tp-root, so use the root-scoped theme tokens. */
   position: fixed;
   top: 18px;
   left: 50%;
@@ -1466,8 +1467,8 @@ body {
   max-width: min(92vw, 520px);
   padding: 9px 15px;
   color: var(--dsw-alias-bg-base);
-  background: var(--tp-ink);
-  border: 1px solid color-mix(in srgb, var(--tp-ink) 22%, transparent);
+  background: var(--dsw-alias-label-primary);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent);
   border-radius: 10px;
   box-shadow: 0 12px 30px rgba(20, 15, 8, 0.22);
   font-size: 12px;

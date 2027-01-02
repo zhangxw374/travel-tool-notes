@@ -258,11 +258,21 @@ function isSyncGist(gist) {
 }
 
 export async function listSyncGists(config, { signal } = {}) {
-  const data = await githubFetch(config, '/gists?per_page=100', { signal });
-  if (!Array.isArray(data)) throw new Error('GitHub 返回了无法解析的 Gist 列表。');
-  return data
-    .filter(isSyncGist)
-    .sort((left, right) => Date.parse(right.updated_at || '') - Date.parse(left.updated_at || ''));
+  const matches = [];
+  const seenIds = new Set();
+  for (let page = 1; ; page += 1) {
+    const data = await githubFetch(config, `/gists?per_page=100&page=${page}`, { signal });
+    if (!Array.isArray(data)) throw new Error('GitHub 返回了无法解析的 Gist 列表。');
+    let newIds = 0;
+    for (const gist of data) {
+      if (!gist?.id || seenIds.has(gist.id)) continue;
+      seenIds.add(gist.id);
+      newIds += 1;
+      if (isSyncGist(gist)) matches.push(gist);
+    }
+    if (data.length < 100 || newIds === 0) break;
+  }
+  return matches.sort((left, right) => Date.parse(right.updated_at || '') - Date.parse(left.updated_at || ''));
 }
 
 export async function getGithubUser(config, { signal } = {}) {

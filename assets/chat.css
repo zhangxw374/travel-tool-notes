@@ -2085,3 +2085,12 @@ dialog.sheet.sheet-wide {
     padding-left: 10px;
   }
 }
+
+/* Keep text controls at 16px on narrow layouts so iOS Safari does not auto-zoom them on focus. */
+@media (max-width: 900px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}

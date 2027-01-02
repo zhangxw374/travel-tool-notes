@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-0957';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1029';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20270102-0957';
+} from './models.js?v=20270102-1029';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,8 +24,8 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20270102-0957';
-import { createTripId } from './ids.js?v=20270102-0957';
+} from './sync.js?v=20270102-1029';
+import { createTripId } from './ids.js?v=20270102-1029';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -3008,6 +3008,7 @@ async function executeAiTool(name, args, entry) {
 }
 
 function updateLiveAiRow(entry) {
+  if (!entry || entry.tripId !== selectedTripId) return;
   const row = app.querySelector('#ai-live-row');
   if (!row) return;
   const textEl = row.querySelector('.chat-live-text');

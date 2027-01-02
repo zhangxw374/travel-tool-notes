@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   MAX_GIST_CONTENT_BYTES,
+  SYNC_GIST_DESCRIPTION,
+  SYNC_GIST_FILE,
   createSyncGist,
   decryptWorkspace,
   encryptWorkspace,
   fetchSyncGist,
+  listSyncGists,
   mergeWorkspaces,
 } from '../assets/sync.js';
 
@@ -127,6 +130,45 @@ test('oversized Gist backups are rejected before upload', async () => {
     const envelope = { app: 'travel-tool-notes', version: 1, ciphertext: 'x'.repeat(MAX_GIST_CONTENT_BYTES) };
     await assert.rejects(() => createSyncGist({ token: 'mock-token' }, envelope), /超过单个 Gist 文件约 10 MB/);
     assert.equal(called, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('sync Gist listing follows pages until a short page and de-duplicates entries', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const unrelated = Array.from({ length: 100 }, (_, index) => ({
+    id: `unrelated-${index}`,
+    description: '其他 Gist',
+    updated_at: `2027-01-01T10:${String(index % 60).padStart(2, '0')}:00.000Z`,
+    files: {},
+  }));
+  const syncFiles = { [SYNC_GIST_FILE]: { filename: SYNC_GIST_FILE, truncated: false } };
+  const older = {
+    id: 'sync-older',
+    description: SYNC_GIST_DESCRIPTION,
+    updated_at: '2027-01-01T09:00:00.000Z',
+    files: syncFiles,
+  };
+  const newer = {
+    id: 'sync-newer',
+    description: SYNC_GIST_DESCRIPTION,
+    updated_at: '2027-01-02T09:00:00.000Z',
+    files: syncFiles,
+  };
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    const page = new URL(String(url)).searchParams.get('page');
+    const data = page === '1' ? unrelated : [older, newer, older];
+    return new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const result = await listSyncGists({ token: 'mock-token' });
+    assert.deepEqual(result.map((gist) => gist.id), ['sync-newer', 'sync-older']);
+    assert.equal(calls.length, 2);
+    assert.match(calls[0], /\/gists\?per_page=100&page=1$/);
+    assert.match(calls[1], /\/gists\?per_page=100&page=2$/);
   } finally {
     globalThis.fetch = originalFetch;
   }

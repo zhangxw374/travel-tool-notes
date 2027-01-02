@@ -8,10 +8,10 @@
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <!-- 发布静态资源时同步更新 ?v=...，避免 GitHub Pages 的缓存继续返回旧文件。 -->
-  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20270102-0957">
-  <link rel="stylesheet" href="./assets/base.css?v=20270102-0957">
-  <link rel="stylesheet" href="./assets/site.css?v=20270102-0957">
-  <link rel="stylesheet" href="./assets/chat.css?v=20261231-1750">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20270102-1029">
+  <link rel="stylesheet" href="./assets/base.css?v=20270102-1029">
+  <link rel="stylesheet" href="./assets/site.css?v=20270102-1029">
+  <link rel="stylesheet" href="./assets/chat.css?v=20270102-1029">
 </head>
 <body>
   <div id="app">
@@ -255,6 +255,7 @@
             <button type="button" class="web-btn" id="github-logout-btn" hidden>退出 GitHub 登录</button>
           </div>
           <p class="model-hint">登录使用 GitHub 设备码授权，只会取得 Gist 权限，授权完成后页面会自动填入 Token；下方仍可手动填写 Token。</p>
+          <p class="model-hint">使用一键登录时，GitHub 返回的 Token 会经过本项目的登录中转再送到本页。中转不保存、不记录 Token，但托管方在技术上可以看到传送内容；如果不接受，请手动填写 Token，由页面直接发送给 GitHub。</p>
           <div id="github-device-panel" class="sync-device-panel" hidden>
             <p>在 GitHub 打开 <a id="github-verify-link" href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">github.com/login/device</a>，输入下面的设备码：</p>
             <p class="sync-device-code"><code id="github-device-code"></code></p>
@@ -268,7 +269,7 @@
             <button type="button" class="web-btn" id="toggle-sync-token" aria-controls="sync-token" aria-pressed="false">显示</button>
           </div>
         </label>
-        <p class="model-hint">还没有 Token？<a href="https://github.com/settings/tokens/new?scopes=gist&description=Travel%20Tool%20Notes%20Sync" target="_blank" rel="noopener noreferrer">创建一个带 gist 权限的 GitHub Token</a>。Token 只发送给 GitHub，不会经过本页服务器。</p>
+        <p class="model-hint">还没有 Token？<a href="https://github.com/settings/tokens/new?scopes=gist&description=Travel%20Tool%20Notes%20Sync" target="_blank" rel="noopener noreferrer">创建一个带 gist 权限的 GitHub Token</a>。手动填写的 Token 只发送给 GitHub，不经过登录中转。</p>
         <label class="web-field">
           <span>同步口令（只在本机用于加密和解密）</span>
           <input id="sync-passphrase" name="passphrase" type="password" autocomplete="off" spellcheck="false" placeholder="至少 8 个字符；忘记后无法恢复云端备份">
@@ -285,6 +286,7 @@
           <input id="sync-auto" name="autoSync" type="checkbox">
           <span>自动双向同步：本机改动后上传；打开页面、切回页面和定时拉取并合并云端修改。普通字段按较新的行程修改时间，对话按消息 id 合并，删除使用墓碑；两端同时编辑同一行程时以较新的普通字段为准。</span>
         </label>
+        <p class="model-hint">手动上传会用本机内容整份覆盖云端。自动同步虽会先拉取并合并，但多台设备在对方上传前读到的旧版本仍可能被后写覆盖；请等待同步完成再继续编辑，重要改动后先导出备份。</p>
         <p class="model-security">同步文件使用 AES-GCM 加密，口令不会发送给 GitHub 或本页中转；Token 只发送给 api.github.com。云端备份包含行程、路线模型、方案和对话，不包含模型 API Key。请使用可撤销的最小权限 Token，并避免在共享电脑上勾选「记住」。</p>
         <p id="sync-status" class="model-status" role="status" aria-live="polite"></p>
         <div id="sync-confirm" class="sync-confirm" hidden>
@@ -378,7 +380,7 @@
   </dialog>
 
   <noscript>这个页面需要 JavaScript 来显示行程、运行求解器并连接模型。</noscript>
-  <script type="module" src="./assets/app.js?v=20270102-0957"></script>
+  <script type="module" src="./assets/app.js?v=20270102-1029"></script>
   <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes","githubOAuthClientId":"Ov23li5uf0SgfK2B3Tn4"}</script>
 </body>
 </html>

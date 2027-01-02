@@ -6,7 +6,7 @@
 
 - 目标：处理 2027-01-02 用户追加的遗留项（公网 Railway 中转、低优先修复、真实模型与 Gist 验证），延续此前独立审查修复的交付状态。
 - 当前交付状态：
-  - 已上线：第一批数据安全修复 `e9f64fd`；第二批求解器/条件核对、模型协议、自动同步和工具上下文 `5cfa9c3`；第三批求解器预算与界面/无障碍 `f780601`；第四批 relay 防护、同步口令和配额提示 `7a905bb`；toast 主题修正 `88ef758`；本轮跟进修复 `0582f11`（资源版本 `20270102-1029`）；最新状态提交 `48370f3`。
+  - 已上线：第一批数据安全修复 `e9f64fd`；第二批求解器/条件核对、模型协议、自动同步和工具上下文 `5cfa9c3`；第三批求解器预算与界面/无障碍 `f780601`；第四批 relay 防护、同步口令和配额提示 `7a905bb`；toast 主题修正 `88ef758`；本轮跟进修复 `0582f11`（资源版本 `20270102-1029`）；状态提交 `48370f3`；部署/文档修正 `ef9151a`。
   - 本轮已完成并通过交付门禁、已上线核对：Gist 列表分页、OAuth Token 中转信任说明（UI/README/relay README）、≤900 px 文本控件 16px、后台 AI 进度行 tripId 守卫、同步对话框并发风险提示、README 实测更新与自动测试 50 项。
   - 本轮真实验证：使用真实 GitHub Token 完成临时私有 Gist 的创建、读取、合并、大文件回读和删除；完成并发/覆盖探测；使用真实 DeepSeek Key 完成连接和流式工具往返。智谱真实调用因账号额度返回 429；Gemini 因当前网络不可达未调用；未用真实 MintCN Key。
   - 公网中转已更新（2027-01-02）：通过原 `ssh railway.new` 免费 VM 入口上传 `server.mjs`（28,151 字节）和 `guard.mjs`（2,291 字节）。公网 `/health` 返回 200 且不再含 `upstream`，天气路由可用，未鉴权模型路由返回本地 401；并从 VM 的另一出口 IP 验证公网 `/health` 可达。
@@ -18,7 +18,7 @@
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
 - 审查报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-review-2026-12-31.md`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已包含功能提交 `0582f11` 和状态提交 `48370f3`；本次公网 relay 部署与托管说明修正是当前后续提交。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已包含功能提交 `0582f11`、状态提交 `48370f3` 和部署/文档修正 `ef9151a`；本次门禁记录随后提交。
 - 基准提交 / 当前功能提交：基线 `b259d10`；本轮功能提交 `0582f11 Finish Gist pagination and document service trust limits`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 确定性求解器和条件核对器；`assets/sync.js` Web Crypto + GitHub Gist；`relay/server.mjs` Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
@@ -51,7 +51,7 @@
 - 修改文件（本轮）：`assets/sync.js`、`tests/sync.test.mjs`、`assets/app.js`、`assets/chat.css`、`index.html`、`README.md`、`relay/README.md`、`PROJECT_STATE.md`。
 - 本次部署与文档修正：上传 VM `/app/guard.mjs` 和 `/app/server.mjs`（旧版保留备份 `/app/server.mjs.bak-20270102T0257Z`）；修正 `README.md`、`relay/README.md`、`PROJECT_STATE.md` 的部署说明。
 - 新增文件：无（只新增 1 项测试）。
-- 提交状态：功能代码与资源版本 `20270102-1029` 已在提交 `0582f11` 中上线；本次 relay 部署与文档修正随后提交到 `main` 和 `gh-pages`。
+- 提交状态：功能代码与资源版本 `20270102-1029` 已在提交 `0582f11` 中上线；relay 部署与文档修正已提交为 `ef9151a`；本次门禁记录随后提交到 `main` 和 `gh-pages`。
 - 外部部署目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-relay` 的 `server.mjs`、`guard.mjs`、`README.md` 与仓库内 `relay/` 一致；已实际部署到 VM 的 `/app`。
 - 证据附件：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-followup-services.md`（模型/Gist/浏览器实测）；`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-relay-deployment.md`（公网中转创建、归属、部署与外部可达性证据）。
 
@@ -74,6 +74,7 @@
 | 信任说明/窄屏输入 | Playwright WebKit+Chromium × 390×844/1440×900，本地与线上 | 通过 | 本地与线上四组信任说明均可见、无 console/page error、文档/对话框/内层 overflow 均相等、同步对话框 axe serious/critical=0；390 宽 token/passphrase/select/composer 计算字号均 16px，1440 宽分别 13/13/13/14px；线上 index 含信任说明与并发提示标记 |
 | 多标签/断点/界面无障碍 | 前四批独立浏览器复测 | 通过 | 标签保存合并、跨 900px 重渲染、表单错误焦点、弹窗拖选、删除默认聚焦取消、朗读状态、长文本、对比度；详见 Git 历史与前期门禁报告 |
 | 交付门禁 | `node scripts/check-web-project.mjs /private/tmp/ttn-gate-0582f11 --url http://127.0.0.1:8899/ --out /Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-103153-followup --audit --json` | 通过 | 2027-01-02 10:31（Asia/Shanghai），退出码 0；在提交 `0582f11` 的干净 worktree（临时本地服务端口 8899）运行；`scripts` 50/50 通过；web-smoke Chrome/WebKit×桌面/手机四组均 200 且 0 console/page/请求/HTTP/axe 严重或关键问题；Lighthouse performance=0.86、accessibility=1、best-practices=1、seo=1；报告 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-103153-followup/web-gate.json` |
+| 部署/文档门禁 | `node scripts/check-web-project.mjs /Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web --url http://127.0.0.1:8899/ --out /Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-110634-relaydocs --audit --json` | 通过 | 2027-01-02 11:06（Asia/Shanghai），退出码 0；在干净提交 `ef9151a` 的工作区（本地服务端口 8899）运行；`scripts` 50/50 通过；web-smoke Chrome/WebKit×桌面/手机四组均 200 且 0 console/page/请求/HTTP/axe 严重或关键问题；Lighthouse performance=0.84、accessibility=1、best-practices=1、seo=1；报告 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-110634-relaydocs/web-gate.json` |
 | 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 索引含 5 处 `v=20270102-1029`（app/chat/icon/base/site）；提交 `0582f11` 的索引与线上索引哈希均为 `3e0633973ca8dedcd78e4c3c21b7173fef6ec02edefac67cdca8df49663409ce`；`app.js`、`sync.js`、`chat.css` 线上 SHA-256 与本地一致；线上 `index.html` 含信任说明与并发警告，`chat.css` 含 16px 规则 |
 | GitHub Actions | `gh run list --commit 0582f11 --workflow=test.yml` | 通过 | 两次 `push` 工作流均 `completed/success`（53236342895、53236336278）；已含 50 项测试 |
 | 线上冒烟 | `web-smoke 'https://zhangxw374.github.io/travel-tool-notes/?v=followup-live-1029' --browsers=chrome,webkit --views=desktop,mobile --out=/tmp/ttn-followup-live-smoke` | 通过 | 四个组合均 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
@@ -126,6 +127,7 @@
 - 真实服务/浏览器证据汇总：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-followup-services.md`
 - 公网 relay 部署/归属/可达性证据：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-relay-deployment.md`
 - 本轮交付门禁报告：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-103153-followup/web-gate.json`
+- 部署/文档门禁报告：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-110634-relaydocs/web-gate.json`
 - Railway 免费 VM 文档：https://railway.com/free-vm
 - 审查报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-review-2026-12-31.md`
 - GitHub OAuth 设备流文档：https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow

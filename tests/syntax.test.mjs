@@ -11,6 +11,7 @@ const files = [
   'assets/sync.js',
   'assets/ids.js',
   'relay/server.mjs',
+  'relay/guard.mjs',
 ];
 
 for (const file of files) {

@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20261231-1804';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-0957';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20261231-1804';
+} from './models.js?v=20270102-0957';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,8 +24,8 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20261231-1804';
-import { createTripId } from './ids.js?v=20261231-1804';
+} from './sync.js?v=20270102-0957';
+import { createTripId } from './ids.js?v=20270102-0957';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -181,6 +181,7 @@ let sidebarOpen = narrowLayoutQuery ? !narrowLayoutQuery.matches : true;
 let drafts = {};
 let toastTimer = null;
 let storageOK = probeStorage();
+let storageFailureNotified = false;
 let aiConfig = null;
 let modelDialogTask = null;
 let aiUndo = null;
@@ -188,6 +189,7 @@ let recoveryPayload = null;
 let recoverySummary = '';
 let lastStoredState = null;
 let syncConfig = null;
+let verifiedSyncPassphrase = '';
 let syncBusy = false;
 let syncAbort = null;
 let pendingCloudWorkspace = null;
@@ -1020,6 +1022,10 @@ function persistState() {
     return true;
   } catch {
     storageOK = false;
+    if (!storageFailureNotified) {
+      storageFailureNotified = true;
+      showToast('本机保存失败：浏览器存储空间不足或被禁用。此次及后续改动只保留在当前页面，请先导出备份。', 'error');
+    }
     return false;
   }
 }
@@ -4515,6 +4521,16 @@ function persistSyncConfig(config) {
   }
 }
 
+function persistSyncConfigSafely(config, { verified = false } = {}) {
+  const normalized = normalizeSyncConfig(config);
+  if (verified) verifiedSyncPassphrase = normalized.passphrase;
+  syncConfig = normalized;
+  persistSyncConfig(normalizeSyncConfig({
+    ...normalized,
+    passphrase: verified ? normalized.passphrase : (verifiedSyncPassphrase || normalized.passphrase),
+  }));
+}
+
 function setSyncBusy(busy, kind = '') {
   syncBusy = busy;
   for (const field of [syncToken, syncPassphrase, syncGistId]) field.disabled = busy;
@@ -4710,8 +4726,7 @@ async function handleGithubLogin() {
     if (!accessToken) throw new Error('GitHub 登录等待超时，请重新点击登录。');
     if (task.cancelled) return;
     syncToken.value = accessToken;
-    syncConfig = normalizeSyncConfig({ ...readSyncForm(), token: accessToken });
-    persistSyncConfig(syncConfig);
+    persistSyncConfigSafely({ ...readSyncForm(), token: accessToken });
     let loginName = '';
     try {
       const user = await getGithubUser({ token: accessToken }, { signal: task.controller.signal });
@@ -4742,8 +4757,7 @@ function handleGithubLogout() {
   githubLogin = null;
   hideGithubDevicePanel();
   syncToken.value = '';
-  syncConfig = normalizeSyncConfig(readSyncForm());
-  persistSyncConfig(syncConfig);
+  persistSyncConfigSafely(readSyncForm());
   setGithubLoginState('已退出 GitHub 登录，Token 已从本页清除。', 'info');
   updateGithubAuthUi();
 }
@@ -4787,8 +4801,7 @@ async function handleSyncFind() {
       return;
     }
     syncGistId.value = gists[0].id;
-    syncConfig = normalizeSyncConfig({ ...draft, gistId: gists[0].id });
-    persistSyncConfig(syncConfig);
+    persistSyncConfigSafely({ ...draft, gistId: gists[0].id });
     setSyncStatus(
       `找到 ${gists.length} 个云端备份，已填入最近更新的 ${gists[0].id}（${formatDateTime(gists[0].updated_at)}）。`,
       'ok',
@@ -4818,6 +4831,13 @@ async function handleSyncUpload() {
     setSyncStatus('当前只有空白「新对话」，还没有可上传的正式行程。请先填写条件或与 AI 对话。', 'info');
     return;
   }
+  if (draft.gistId && draft.passphrase !== verifiedSyncPassphrase) {
+    const confirmed = window.confirm('同步口令与上次验证的不同。继续上传会用当前口令重新加密并覆盖云端备份；其他设备必须改用这个口令，旧口令将无法读取新备份。确定继续吗？');
+    if (!confirmed) {
+      setSyncStatus('已取消上传，云端备份未改变。', 'info');
+      return;
+    }
+  }
   const task = startSyncTask('upload');
   setSyncStatus('正在加密并上传到 GitHub Gist…', 'info');
   try {
@@ -4826,8 +4846,7 @@ async function handleSyncUpload() {
       ? await updateSyncGist(draft, draft.gistId, envelope, { signal: task.signal })
       : await createSyncGist(draft, envelope, { signal: task.signal });
     syncGistId.value = gist.id;
-    syncConfig = normalizeSyncConfig({ ...draft, gistId: gist.id });
-    persistSyncConfig(syncConfig);
+    persistSyncConfigSafely({ ...draft, gistId: gist.id }, { verified: true });
     const size = Math.max(1, Math.round(JSON.stringify(envelope).length / 1024));
     setSyncStatus(`已上传加密备份：${syncable.trips.length} 趟行程，文件约 ${size} KB。Gist 地址已填入上方。`, 'ok');
   } catch (error) {
@@ -4872,8 +4891,7 @@ async function handleSyncPull() {
       return;
     }
     pendingCloudWorkspace = syncable;
-    syncConfig = normalizeSyncConfig({ ...draft, gistId: gist.id });
-    persistSyncConfig(syncConfig);
+    persistSyncConfigSafely({ ...draft, gistId: gist.id }, { verified: true });
     syncConfirmText.textContent = `云端备份已解密：${syncable.trips.length} 趟行程，更新于 ${formatDateTime(gist.updated_at)}。恢复会覆盖当前本机的全部行程和对话，确定继续吗？`;
     syncConfirm.hidden = false;
     setSyncStatus('云端备份已就绪，请在下方确认是否覆盖本机。', 'info');
@@ -4932,8 +4950,7 @@ function scheduleCloudAutoSync(delayMs = 3500) {
 }
 
 function handleSyncSettingChange() {
-  syncConfig = readSyncForm();
-  persistSyncConfig(syncConfig);
+  persistSyncConfigSafely(readSyncForm());
   autoSyncWaitingForIdle = false;
   autoSyncRetryDelay = 0;
   lastAutoSyncError = '';
@@ -5030,6 +5047,10 @@ async function runCloudAutoSync() {
       return;
     }
     const remoteRaw = normalizeState(await decryptWorkspace(envelope, config.passphrase), { allowEmpty: true });
+    if (verifiedSyncPassphrase !== config.passphrase) {
+      verifiedSyncPassphrase = config.passphrase;
+      persistSyncConfig(normalizeSyncConfig({ ...(syncConfig || config), passphrase: verifiedSyncPassphrase }));
+    }
     const remote = withoutFreshConversations(remoteRaw, { allowEmpty: true });
     const localBefore = withoutFreshConversations(workspace, { allowEmpty: true });
     const preservedFresh = workspace.trips.find(isFreshConversation) || null;
@@ -5538,6 +5559,7 @@ async function init() {
     }
   }
 
+  if (syncConfig) verifiedSyncPassphrase = syncConfig.passphrase || '';
   if (!workspace) {
     workspace = createInitialWorkspace();
   }

@@ -2,16 +2,34 @@
 // It forwards chat routes to MintCN and proxies public search/weather/route lookups.
 // It keeps no API keys.
 import http from 'node:http';
+import {
+  clientAddress,
+  createRateLimiter,
+  isAllowedRelayHost,
+  parseHostAllowlist,
+} from './guard.mjs';
 
 const UPSTREAM = process.env.RELAY_UPSTREAM || 'https://mintcn.macaron.xin';
 const ALLOWED_ORIGINS = new Set(['https://zhangxw374.github.io']);
+const DEFAULT_ALLOWED_HOSTS = ['preview-1723e70eb5eef967.up.railway.app'];
+const ALLOWED_HOSTS = parseHostAllowlist(process.env.RELAY_ALLOWED_HOSTS, DEFAULT_ALLOWED_HOSTS);
 const ROUTES = new Map([
   ['/v1/chat/completions', 'POST'],
   ['/v1/messages', 'POST'],
   ['/v1/models', 'GET'],
 ]);
 const MAX_BODY_BYTES = 8_000_000;
-const PORT = Number(process.env.PORT) || 8080;
+const requestedPort = Number(process.env.PORT);
+const PORT = Number.isInteger(requestedPort) && requestedPort >= 0 && requestedPort <= 65535 ? requestedPort : 8080;
+const UPSTREAM_TIMEOUT_MS = positiveInteger(process.env.RELAY_UPSTREAM_TIMEOUT_MS, 60000);
+const RATE_WINDOW_MS = positiveInteger(process.env.RELAY_RATE_WINDOW_MS, 60000);
+const PUBLIC_API_PATHS = new Set(['/api/search', '/api/weather', '/api/map/route']);
+const GITHUB_API_PATHS = new Set(['/api/github/device/start', '/api/github/device/poll']);
+const rateLimiters = {
+  public: createRateLimiter({ limit: positiveInteger(process.env.RELAY_PUBLIC_RATE_LIMIT, 30), windowMs: RATE_WINDOW_MS }),
+  github: createRateLimiter({ limit: positiveInteger(process.env.RELAY_GITHUB_RATE_LIMIT, 20), windowMs: RATE_WINDOW_MS }),
+  chat: createRateLimiter({ limit: positiveInteger(process.env.RELAY_CHAT_RATE_LIMIT, 60), windowMs: RATE_WINDOW_MS }),
+};
 const MAX_SEARCH_QUERY_CHARS = 200;
 const NOMINATIM_USER_AGENT = 'TravelToolNotes/1.0 (https://zhangxw374.github.io/travel-tool-notes/)';
 const WEATHER_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -19,6 +37,18 @@ const ROUTE_CACHE_TTL_MS = 20 * 60 * 1000;
 const weatherCache = new Map();
 const geocodeCache = new Map();
 const routeCache = new Map();
+
+function positiveInteger(value, fallback) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function rateLimitGroup(pathname) {
+  if (PUBLIC_API_PATHS.has(pathname)) return 'public';
+  if (GITHUB_API_PATHS.has(pathname)) return 'github';
+  if (ROUTES.has(pathname)) return 'chat';
+  return null;
+}
 
 function isAllowedOrigin(origin) {
   if (!origin) return false;
@@ -537,12 +567,15 @@ async function handleGithubDevicePoll(req, res, cors) {
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://relay.local');
+  if (!isAllowedRelayHost(req.headers.host, ALLOWED_HOSTS, req.socket.remoteAddress)) {
+    return sendJson(res, 403, { error: { message: 'Host not allowed' } });
+  }
   const origin = req.headers.origin || '';
   const allowed = isAllowedOrigin(origin);
   const cors = allowed ? corsHeaders(origin) : {};
 
   if (req.method === 'GET' && url.pathname === '/health') {
-    return sendJson(res, 200, { ok: true, service: 'travel-tool-notes-mintcn-relay', upstream: UPSTREAM }, cors);
+    return sendJson(res, 200, { ok: true, service: 'travel-tool-notes-mintcn-relay' }, cors);
   }
 
   if (req.method === 'OPTIONS') {
@@ -553,6 +586,17 @@ async function handle(req, res) {
   }
 
   if (!allowed) return sendJson(res, 403, { error: { message: 'Origin not allowed' } });
+  const rateGroup = rateLimitGroup(url.pathname);
+  if (rateGroup) {
+    const rate = rateLimiters[rateGroup].take(`${rateGroup}:${clientAddress(req.headers, req.socket.remoteAddress)}`);
+    if (!rate.allowed) {
+      return sendJson(res, 429, { error: { message: 'Too many requests' } }, {
+        ...cors,
+        'Retry-After': String(rate.retryAfterSeconds),
+        'X-RateLimit-Limit': String(rateLimiters[rateGroup].limit ?? ''),
+      });
+    }
+  }
   if (url.pathname === '/api/search') return handleSearch(req, res, url, cors);
   if (url.pathname === '/api/weather') return handleWeather(req, res, url, cors);
   if (url.pathname === '/api/map/route') return handleMapRoute(req, res, url, cors);
@@ -599,6 +643,11 @@ async function handle(req, res) {
 
   let upstream;
   const upstreamController = new AbortController();
+  let upstreamTimedOut = false;
+  const upstreamTimeoutId = setTimeout(() => {
+    upstreamTimedOut = true;
+    upstreamController.abort();
+  }, UPSTREAM_TIMEOUT_MS);
   const abortUpstream = () => {
     if (!res.writableEnded) upstreamController.abort();
   };
@@ -613,8 +662,13 @@ async function handle(req, res) {
     });
   } catch (error) {
     res.off('close', abortUpstream);
+    if (upstreamTimedOut) {
+      return sendJson(res, 504, { error: { message: 'Upstream timed out', type: 'upstream_timeout' } }, cors);
+    }
     if (error?.name === 'AbortError') return;
     return sendJson(res, 502, { error: { message: 'Could not reach MintCN through the relay', type: 'upstream_error' } }, cors);
+  } finally {
+    clearTimeout(upstreamTimeoutId);
   }
 
   const responseHeaders = {
@@ -667,5 +721,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`MintCN relay listening on port ${PORT}`);
+  console.log(`MintCN relay listening on port ${server.address().port}`);
 });

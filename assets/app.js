@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1749';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1815';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20270102-1749';
+} from './models.js?v=20270102-1815';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,11 +24,11 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20270102-1749';
-import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1749';
-import { currentPlanOf, planIdOf, selectTripPlan } from './plans.js?v=20270102-1749';
-import { findGap, reopenTripGap, resolveTripGap } from './gaps.js?v=20270102-1749';
-import { deleteTripEvidence, findEvidence, saveTripEvidence } from './evidence.js?v=20270102-1749';
+} from './sync.js?v=20270102-1815';
+import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1815';
+import { currentPlanOf, planIdOf, selectTripPlan } from './plans.js?v=20270102-1815';
+import { findGap, reopenTripGap, resolveTripGap } from './gaps.js?v=20270102-1815';
+import { deleteTripEvidence, findEvidence, saveTripEvidence } from './evidence.js?v=20270102-1815';
 import {
   canSkipStagePlace,
   listSkippedPlaces,
@@ -36,9 +36,10 @@ import {
   moveStagePlace,
   restoreStagePlace,
   skipStagePlace,
-} from './route-edit.js?v=20270102-1749';
-import { dayGroupKey, groupStartTime, previewDayStartShift } from './day-time.js?v=20270102-1749';
-import { buildTripMarkdown, buildTripPrintHtml, tripExportFilename } from './trip-export.js?v=20270102-1749';
+} from './route-edit.js?v=20270102-1815';
+import { dayGroupKey, groupStartTime, previewDayStartShift } from './day-time.js?v=20270102-1815';
+import { buildTripMarkdown, buildTripPrintHtml, tripExportFilename } from './trip-export.js?v=20270102-1815';
+import { isBlankTripData, isFreshConversation, visibleSidebarTrips } from './sessions.js?v=20270102-1815';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -624,20 +625,6 @@ function localDateText(date = new Date()) {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
-}
-
-function isBlankTripData(trip) {
-  if (!trip) return false;
-  if (trip.planning || trip.routeModel) return false;
-  if ([trip.destination, trip.summary].some((value) => String(value || '').trim())) return false;
-  return ['constraints', 'plans', 'itinerary', 'evidence', 'gaps'].every((key) => (
-    !Array.isArray(trip[key]) || trip[key].length === 0
-  ));
-}
-
-function isFreshConversation(trip) {
-  return Boolean(trip?.placeholder) && isBlankTripData(trip)
-    && !(Array.isArray(trip.chat) && trip.chat.length > 0);
 }
 
 function removeFreshPlaceholders(exceptId = null) {
@@ -1537,7 +1524,7 @@ function dayGroup(updatedAt) {
 
 function sidebarTrips() {
   const query = sidebarQuery.trim().toLowerCase();
-  const trips = workspace.trips.filter((trip) => {
+  const trips = visibleSidebarTrips(workspace.trips).filter((trip) => {
     if (!query) return true;
     return [trip.title, trip.destination, trip.date, trip.summary, ...(trip.constraints || []).map((item) => item?.value)]
       .some((value) => String(value || '').toLowerCase().includes(query));
@@ -1566,7 +1553,10 @@ function renderConversationItem(trip) {
 
 function renderConversationList() {
   const trips = sidebarTrips();
-  if (trips.length === 0) return '<div class="chat-side-empty">没有匹配的对话</div>';
+  if (trips.length === 0) {
+    const message = sidebarQuery.trim() ? '没有匹配的对话' : '还没有保存的对话';
+    return `<div class="chat-side-empty">${message}</div>`;
+  }
   const groups = new Map();
   for (const trip of trips) {
     const label = dayGroup(trip.updatedAt);

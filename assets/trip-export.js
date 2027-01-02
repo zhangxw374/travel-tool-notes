@@ -1,5 +1,5 @@
-import { currentPlanOf } from './plans.js?v=20270102-1749';
-import { dayGroupKey } from './day-time.js?v=20270102-1749';
+import { currentPlanOf } from './plans.js?v=20270102-1815';
+import { dayGroupKey } from './day-time.js?v=20270102-1815';
 
 function cleanText(value, max = 4000) {
   return String(value ?? '').replace(/\r?\n/g, ' ').trim().slice(0, max);

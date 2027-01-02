@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：接手 `travel-tool-notes` 开发。前序会话列表修复已完成；当前修复用户实际使用流程：去掉与输入区重复的新建提交栏和路线导入入口；侧栏底部四项操作不再竖排；提交条件后自动生成路线与方案，不再要求用户额外点击；隐藏内部规划指令；解决长路线规划被固定 120 秒总超时打断的问题。
-- 当前交付状态：接手基线为 `3ee09a2`；线上最近已验证构建为 `9b4ef5d`（资源版本 `20270102-1815`）。本批已完成实现、111 项测试、真实 Chromium + 模拟 AI 服务验证和交付门禁，资源版本 `20270102-1833`；待提交、推送 `main`/`gh-pages` 并验证线上。
+- 当前交付状态：接手基线为 `3ee09a2`；本批已完成实现、111 项测试、真实 Chromium + 模拟 AI 服务验证和交付门禁。功能提交 `ac0d9d9` 已推送 `origin/main` 与 `gh-pages`，GitHub Pages 构建成功并上线资源版本 `20270102-1833`，独立 Chromium 已在线验证；后续状态记录提交同步推送。
 - 当前批次验收标准与结果：
   1. 空白新对话的内嵌条件表单下方不再出现“名称和日期必填，其余可以留空。”和常驻“创建行程”提交栏；表单字段仍可用 Enter 提交，标题/日期校验和草稿行为保持。**通过**。
   2. 左侧底部“导入 / 导出 / 模型 / 同步”四项标签保持横向单行，不被挤成竖排；本机保存状态独立显示且不导致横向溢出。**通过**。
@@ -22,7 +22,7 @@
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
 - 复审报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md`（末节包含 UX-1～UX-11 的产品体验专查）
-- 接手基线 / 当前分支：`main`、`origin/main`、`gh-pages` 接手时均为 `3ee09a2`；前序功能提交 `dbc935f`、状态记录 `c93a115`、`e5fff7c`、`9b4ef5d` 已推送到 `origin/main` 与 `origin/gh-pages`；Pages 从 `gh-pages` 根目录部署；本批功能与状态记录待提交推送
+- 接手基线 / 当前分支：`main`、`origin/main`、`gh-pages` 接手时均为 `3ee09a2`；前序提交 `dbc935f`、`c93a115`、`e5fff7c`、`9b4ef5d` 与本批功能提交 `ac0d9d9` 已推送到 `origin/main` 与 `origin/gh-pages`；Pages 从 `gh-pages` 根目录部署，本批状态记录随后同步
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 确定性求解器/条件核对器；`assets/sync.js` Web Crypto + GitHub Gist；`relay/server.mjs` 可选 Node.js 中转
 - 入口 / 启动方式：`python3 -m http.server 8899 --bind 127.0.0.1 --protocol HTTP/1.1`，打开 `http://127.0.0.1:8899/`；中转 `PORT=8080 node relay/server.mjs`。README 的本地预览命令绑定回环并使用 HTTP/1.1。
 - 测试命令：`npm test`（Node 22，无第三方依赖，当前 **111 项**，测试文件 19 组）；交付前运行 `node scripts/check-web-project.mjs` 本地门禁
@@ -97,7 +97,8 @@
   - 新增 `assets/ai-timeout.js`：空闲 120 秒、普通总预算 300 秒、自动规划总预算 600 秒；`chatTurn` 新增 `onActivity` 在响应头和每个 SSE 事件触发，`runAiConversation` 在每轮/工具前后调用 `entry.touch()`；`startAiRequest` 使用可续期定时器，错误文案区分空闲超时与总时长超时。`models.test.mjs` 增加 SSE 活动回调回归。
   - 浏览器实测（Playwright Chromium + 本地 OpenAI 兼容 mock 服务）：1440×900 与 390/320/568×320 无提交栏/无说明、左栏四项横排；5 天崇左条件按 Enter 后无点击自动完成 3 次模型请求，`stage.day` 1–5、1 个方案、操作记录「导入路线模型」，页面无旧/新内部指令；未配置/工具关闭有引导，开启工具并保存后自动生成 1 日方案；选择旧 planning-only Trip 首次自动规划；慢速流式在 50 倍加速时钟下 2.77 秒真实（等效超过 120 秒）成功，无超时；另一组 500 倍计时模拟空闲超时显示「重新生成路线并求解」，换回正常速度的 mock 配置重试成功后旧错误隐藏；routeModel-only JSON 被拒绝，单趟 Trip 导入成功。
   - `npm test` **111/111**，0 失败（19 组）；`node --check` 通过；无旧 `20270102-1815` 引用，`?v=20270102-1833` 21 处；交付门禁四组通过，Lighthouse performance 0.78、accessibility 1、best-practices 1、seo 1；浏览器控制台 0 errors / 0 warnings。
-- 待办：本批已完成本地实现、浏览器验证与交付门禁；按既有授权提交、推送 `main`/`gh-pages`，等待 Pages 构建并做线上验证。下一批可继续处理真实模型 DSML 原始工具文本/瞬时请求失败、AI onboarding、`.ics`/分享链接、删除撤销/回收站。
+- 部署与线上验证：功能提交 `ac0d9d9` 已推送 `main`/`gh-pages`；GitHub Pages 构建 `ac0d9d9` 状态 `built`（2027-01-02T10:50:26Z），线上 `index.html` 与 `app.js` 引用 `v=20270102-1833`，`route-plan.js`/`ai-timeout.js` 可访问。独立 Chromium 打开线上页：加载 1833；空白页无提交栏/必填说明、侧栏四项同一行；配置路由级模拟 AI 后填写 5 天 “线上自动规划验收” 并按 Enter，自动完成 3 次模型请求，生成 5 日方案（`stage.day` 1–5、1 个 plan），页面无旧/新内部提示，操作记录「导入路线模型」。线上页无横向溢出。用户正常 Safari 窗口本批未访问/刷新。
+- 待办：本批本地实现、浏览器验证、交付门禁、提交、推送、Pages 构建与独立 Chromium 线上验证已完成；正常 Safari 用户窗口未强制刷新。下一批可继续处理真实模型 DSML 原始工具文本/瞬时请求失败、AI onboarding、`.ics`/分享链接、删除撤销/回收站。
 
 ## 4. 改动范围
 
@@ -123,6 +124,10 @@
 | 本批超时与重试 | mock-slow SSE + 50×/500×加速时钟 | 通过 | 50×：2.77 秒真实流式（等效>120 秒）未误超时；500×：空闲超时文案出现、重试按钮可见；换正常时钟重试成功后 1 日方案出现，旧超时错误被隐藏 |
 | 本批路线导入移除 | 空白/仅条件页面 + 导入对话框 | 通过 | 主区无「导入已有路线」；routeModel-only JSON 报错且不新增 Trip；单趟 Trip JSON 成功导入并选中；左下角备份导入仍可用 |
 | 本批控制台 | Playwright 全页 error/warning 级别 | 通过 | 0 errors / 0 warnings |
+| 本批推送 | `git push origin main gh-pages` | 通过 | `origin/main`、`origin/gh-pages` 均为 `ac0d9d9`；提交 `Auto-plan trips from submitted conditions` |
+| 本批 Pages 构建 | `gh api repos/zhangxw374/travel-tool-notes/pages/builds/latest` | 通过 | commit `ac0d9d9`，status `built`，2027-01-02T10:50:26Z |
+| 本批线上资源 | `curl https://zhangxw374.github.io/travel-tool-notes/` 与 `assets/route-plan.js`/`ai-timeout.js` | 通过 | HTTP 200；`index.html` 与 `app.js`/`chat.css` 引用 1833；导入提示已更新；两个新模块含预期导出 |
+| 本批线上 Chromium | Playwright 独立 context，线上 GitHub Pages + 路由级模拟 AI | 通过 | 实际加载 `app.js?v=20270102-1833`；空白页无提交栏、侧栏标签单行；5 天线上验收自动 3 次模型请求后生成 1 个 5 日方案、`stage.day` 1–5、操作「导入路线模型」；页面不含旧/新内部提示，横向溢出 0 |
 | 上一批推送 | `git push origin main gh-pages` | 通过 | `origin/main`、`origin/gh-pages` 均为 `e5fff7c`；提交 `Hide blank fresh conversation from sidebar` |
 | 上一批 Pages 构建 | `gh api repos/zhangxw374/travel-tool-notes/pages/builds/latest` | 通过 | commit `e5fff7c`，status `built`，2027-01-02T10:23:30Z |
 | 上一批线上资源 | `curl https://zhangxw374.github.io/travel-tool-notes/` 与 `assets/sessions.js?v=20270102-1815` | 通过 | HTTP 200；index/app 引用 1815；线上模块导出 `isBlankTripData`/`isFreshConversation`/`visibleSidebarTrips` |
@@ -195,11 +200,11 @@
 - 决策：移除内嵌表单常驻提交栏/重复提示与相关 CSS 媒体规则；用 `keydown` 在单行 input 上调用 `requestSubmit()`，保持空标题/日期校验；侧栏 footer 改为四列 grid 并把本机保存状态独占第二行。
 - 决策：左侧会话列表的可见性由纯模块 `visibleSidebarTrips` 决定：隐藏 `placeholder:true` 且无 chat、条件、路线、方案、行程、证据、缺口的空白占位；不按标题过滤，因此用户主动命名为“新对话”的正式 Trip 仍显示。空白占位继续留在内存中承担内嵌表单与草稿；一旦用户提交或占位已有聊天/内容，则按其正式状态进入列表。
 - 决策：会话列表无数据且无搜索词时显示“还没有保存的对话”，有搜索词无匹配时显示“没有匹配的对话”，避免把空状态文案误认为一个可打开会话。
-- 决策：用户已明确要求提交、推送和 GitHub Pages 部署自动执行；本批验证后同步 `main` 与 `gh-pages`，等待 Pages 构建成功，并在独立 Chromium 复核线上左侧列表。用户正在使用的正常 Safari 窗口若不在当前桌面/已有活动行程，不强制激活或刷新；下次刷新自然加载新版。
+- 决策：用户已明确要求提交、推送和 GitHub Pages 部署自动执行；功能提交 `ac0d9d9` 已同步 `main`/`gh-pages`，Pages 构建成功并上线 `20270102-1833`，独立 Chromium 已验证线上自动规划。用户正在使用的正常 Safari 窗口本批未访问/强制刷新，避免打断当前会话；下次刷新/打开自然加载新版。
 
 ## 8. 待确认问题
 
-- 本批待提交、推送并完成 Pages 构建和独立 Chromium 线上验证（结果写入最终状态记录）；正常 Safari 当前窗口未强制刷新。是否继续处理下面两个真实模型遗留问题？
+- 本批已完成提交、推送、Pages 构建与独立 Chromium 线上验证；正常 Safari 用户窗口未强制刷新。是否继续处理下面两个真实模型遗留问题？
 - 真实模型 DSML 原始工具标记（含未执行的 `add_gap`）与一次瞬时请求失败需要如何处理？建议作为单独的模型协议兼容任务：解析/隐藏并补真实模型回归，而不是把这次失败当作已修复。
 - 是否需要为证据删除提供撤销/回收站，或批量删除？当前先完成带确认的单条删除闭环。
 - 下一批 UX 优先级：AI onboarding、`.ics`/分享链接、结果卡被聊天历史压制（UX-11 已部分处理）、真实用户测试？

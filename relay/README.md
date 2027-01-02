@@ -17,7 +17,8 @@ The `Macaron / MintCN（内置中转）` preset in `assets/models.js` points to 
 - CORS and Host checks are not authentication; rate limits are per process and reset on restart. A public deployment should also use platform-level edge/WAF limits; shared multi-instance limits would need a shared store.
 - It forwards the caller's `Authorization` / `x-api-key` header to `https://mintcn.macaron.xin`. It does not store, read, or log API keys.
 - It requires Node.js 22+ and listens on `PORT` (default `8080`).
-- The public deployment is a separate Railway service managed by the site owner. Update the provider's `baseUrl` in `assets/models.js` if the relay is moved or replaced.
+- The current public preview is a Railway free SSH VM (`ssh railway.new`), not a conventional Railway account service. The same local SSH key lands in the same VM; it runs `/app/server.mjs` together with `/app/guard.mjs` and listens on `PORT=8080`. It is associated with a Railway project as a factory VM, so it does not appear in `railway service` listings. Update the provider's `baseUrl` in `assets/models.js` if the relay is moved or replaced.
+- Free Railway VMs start unclaimed: while unclaimed, the preview URL only answers the creating IP, and unclaimed VMs can be reclaimed. For durable hosting, use a normal Node host, set `RELAY_ALLOWED_HOSTS` to its public hostname, and update `assets/models.js`. To update the current preview VM, upload both `relay/guard.mjs` and `relay/server.mjs` to `/app`, syntax-check a candidate `.mjs`, test it on a spare loopback port, back up and swap `/app/server.mjs`, restart the `node /app/server.mjs` process, and verify `/health` reports only readiness.
 
 Run locally:
 

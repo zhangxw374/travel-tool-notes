@@ -89,7 +89,7 @@ Macaron / MintCN（内置中转）、DeepSeek、OpenAI、Anthropic（Claude）�
 
 预设中的模型名是常用示例，会随服务商更新而过时；请用「获取模型列表」刷新，或直接修改。Base URL 也可以编辑，例如通义千问国际区、企业 API 网关或 LiteLLM 代理。
 
-「Macaron / MintCN（内置中转）」预设通过一个 HTTPS 中转访问 MintCN，解决 MintCN 官方接口不允许浏览器跨域直连的问题。在 `mintcn.macaron.xin` 创建 `sk-` 开头的 API Key 后选择这个预设即可使用；中转不保存密钥，但请求和密钥会先经过中转服务再转发给 MintCN。中转会逐块转发流式响应，转发带图片的请求，并提供联网搜索、天气和路线查询接口。中转还会校验 Host、按客户端地址分组限流，并限制聊天上游连接和响应头的等待时间。中转源码在 `relay/server.mjs`，当前地址保存在 `assets/models.js` 的 `macaron-mintcn` 预设中；若该地址不可用，可改用自己的支持 CORS 的网关。天气和路线查询也使用这个中转，不需要额外 API Key。
+「Macaron / MintCN（内置中转）」预设通过一个 HTTPS 中转访问 MintCN，解决 MintCN 官方接口不允许浏览器跨域直连的问题。在 `mintcn.macaron.xin` 创建 `sk-` 开头的 API Key 后选择这个预设即可使用；中转不保存密钥，但请求和密钥会先经过中转服务再转发给 MintCN。中转会逐块转发流式响应，转发带图片的请求，并提供联网搜索、天气和路线查询接口。中转还会校验 Host、按客户端地址分组限流，并限制聊天上游连接和响应头的等待时间。中转源码在 `relay/server.mjs`，当前地址保存在 `assets/models.js` 的 `macaron-mintcn` 预设中；若该地址不可用，可改用自己的支持 CORS 的网关。天气和路线查询也使用这个中转，不需要额外 API Key。自建中转可用 `RELAY_ALLOWED_HOSTS` 与 `RELAY_ALLOWED_ORIGINS` 配置 Host 和页面 Origin；默认不信任 `X-Forwarded-For`，只有显式设置受信代理跳数 `RELAY_TRUST_PROXY` 后才使用受信代理追加的客户端地址，详见 `relay/README.md`。
 
 ### 支持的接口协议
 
@@ -101,6 +101,10 @@ Macaron / MintCN（内置中转）、DeepSeek、OpenAI、Anthropic（Claude）�
 | Azure OpenAI | `{base}/openai/deployments/{deployment}/chat/completions?api-version=...` | `api-key` 请求头 |
 
 所有协议都支持流式输出；OpenAI 兼容、Anthropic Messages、Gemini 和 Azure OpenAI 都支持原生工具调用，但具体模型本身也必须支持工具调用。Gemini 的流式请求会使用 `:streamGenerateContent?alt=sse`。如果所选模型不支持工具调用，请求可能返回 400；可在模型设置里取消「允许 AI 使用工具」后重试。
+
+Anthropic 的 `max_tokens` 默认 8192。模型设置里的「Anthropic 最大输出 tokens」可填正整数覆盖，用来兼容输出上限较低的旧模型（例如 4096），留空恢复默认。连接测试与「测试工具调用」仍发送各自的小预算，不受该设置影响。
+
+Gemini 响应中各 part（`text`、思考 `thought`、`functionCall`）的 `thoughtSignature` 会按响应顺序保存在助手消息的 `meta.geminiParts`，流式增量文本合并到对应 part；下一轮只对 Gemini 原样回传这些 part。OpenAI 兼容、Anthropic 和 Azure 请求体不会带 `geminiParts` 或 `thoughtSignature`。
 
 图片输入按同样的协议区分：OpenAI 兼容/Azure 使用 `image_url` 内容块，Anthropic 使用 `image` / base64 内容块，Gemini 使用 `inlineData`。能否真正理解图片仍取决于具体模型是否支持视觉输入；文字聊天模型遇到图片可能返回 400。
 
@@ -328,7 +332,8 @@ npm test
 - 公网中转更新（2027-01-02）：通过原来的 `ssh railway.new` 免费 Railway SSH VM 上传 `server.mjs` 与 `guard.mjs`，在备用 8081 端口验证新 `/health` 不含 `upstream`、错误 Host 返回 403、CORS 预检正常、61 次未鉴权聊天请求中前 60 次 401、第 61 次 429，然后备份旧文件并正式重启 8080。公网 `/health` 返回新的无 `upstream` 响应，`/api/weather` 返回 200，未鉴权 `/v1/models` 返回本地 401；从 VM 的不同出口 IP 访问公网健康检查也返回 200。
 - 同步口令与本机存储：浏览器验证在旧口令已验证时，输入新口令并切换“记住”不会覆盖存储中的旧口令；已有 Gist 且口令不同时，上传先弹确认，取消后不发请求；确认后上传成功并把新口令标记为已验证。模拟 `localStorage.setItem` 配额异常后，页面显示“本机保存失败”提示并显示“仅本次会话”。
 - 复审第一批修复（2027-01-02）：旧 ID 迁移/碰撞、导入重复编号恢复、外币缺汇率、必去项分隔符、天数与时间审计、团队人数计价、同步口令草稿隔离、恢复备份配额保护和朗读焦点均经 Node 或独立 Chromium 验证。自动同步的跨标签页竞态用延迟的模拟 Gist 请求复现：另一标签在途保存的标题/消息与云端新增 Trip 都进入最终本机和上传备份。未处理项见 `PROJECT_STATE.md`。
-- 自动化测试：`npm test` 在本地通过 61 项，测试文件共 10 组；新增测试逐个运行 `node --check`，并覆盖随机编号、旧 ID 迁移、合并/加解密、Gist 回退/列表分页、外币与审计口径、10 MB 上传限制、求解器/条件核对、搜索预算、模型协议、中转守卫与示例求解。发布前另运行 `check-web-project` 交付门禁。
+- 复审第二批修复（2027-01-02）：Anthropic 输出上限可配置；Gemini 流式/非流式 thought/text/functionCall 签名的模型单测和页面会话均验证下一轮原样回传；relay 新增 `RELAY_ALLOWED_ORIGINS`、默认不信任 XFF 的 `RELAY_TRUST_PROXY` 受信跳数解析、chunked 超限返回 413 和 `RELAY_MAX_BODY_BYTES`；长 URL、长标题对话框/toast 与 45 字符 badge 在 360px 不再溢出，新建/重命名/导入错误关联与焦点、断点切换及窄屏 Escape 焦点均经独立 Chromium 验证。P2-7（AI pending 重命名拒绝）和 P2-11（`update_trip` 写盘失败回滚）也补了浏览器回归。
+- 自动化测试：`npm test` 在本地通过 69 项，测试文件共 10 组；新增测试逐个运行 `node --check`，并覆盖随机编号、旧 ID 迁移、合并/加解密、Gist 回退/列表分页、外币与审计口径、10 MB 上传限制、求解器/条件核对、搜索预算、Anthropic 可配置输出预算、Gemini 文本/思考/工具签名、中转 Origin/受信代理/413 与示例求解。发布前另运行 `check-web-project` 交付门禁。
 - Gist 分页与真实同步：单元测试让第一页恰好 100 条无关联 Gist、第二页返回同步备份，验证会继续翻页、去重并按更新时间排序；更短的一页会停止查找。使用本地 `gh` 登录凭据（Token 未写入仓库或日志）创建临时私有 Gist，验证创建、加密上传、读取解密、查找、两台设备依次拉取合并、删除（删除 204，随后读取 404）；1.13 MB 的备份被 GitHub API 标记为 `truncated`，程序改用 `raw_url` 后仍能完整读回并解密。另测到：基于旧快照的两次顺序上传会由后一次覆盖前一次的行程，两个同时 PATCH 则一个成功、一个收到 409，因此 Gist 无事务锁的限制已写入上节。
 - 真实模型 API：使用本机 DeepSeek Key 调用真实 `deepseek-flash`，模型列表可用，连接测试成功；流式工具调用返回 `travel_planner_probe` 与 `ok:true`，回传工具结果后得到包含约定标记的最终回答。智谱模型列表可访问，但真实连接返回 HTTP 429（账号余额或资源包不足）；Gemini 在当前网络直连超时，未使用真实 Key；MintCN 仍未使用真实 Key。
 - 对话管理：左侧每行的重命名和删除按钮；重命名只改标题；删除会确认、中止该行程的 AI 请求、删除全部行程内容并选择剩余对话；最后一趟旅行不能删除。

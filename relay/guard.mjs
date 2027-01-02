@@ -1,6 +1,25 @@
+import { isIP } from 'node:net';
+
 export function parseHostAllowlist(value, defaults = []) {
   const source = value === undefined ? defaults.join(',') : String(value);
   return new Set(source.split(',').map((item) => item.trim().toLowerCase()).filter(Boolean));
+}
+
+export function parseOriginAllowlist(value, defaults = []) {
+  const source = value === undefined ? defaults.join(',') : String(value);
+  const origins = new Set();
+  for (const raw of source.split(',')) {
+    const item = raw.trim();
+    if (!item) continue;
+    try {
+      const parsed = new URL(item);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      origins.add(parsed.origin);
+    } catch {
+      /* Ignore malformed allowlist entries instead of opening CORS. */
+    }
+  }
+  return origins;
 }
 
 export function isAllowedRelayHost(rawHost, allowlist, remoteAddress = '') {
@@ -13,9 +32,28 @@ export function isAllowedRelayHost(rawHost, allowlist, remoteAddress = '') {
   return allowlist.has(host) || allowlist.has(hostname);
 }
 
-export function clientAddress(headers, remoteAddress = '') {
-  const forwarded = String(headers?.['x-forwarded-for'] || '').split(',')[0].trim();
-  return forwarded || String(remoteAddress || '') || 'unknown';
+export function parseTrustProxyHops(value) {
+  const text = String(value ?? '').trim().toLowerCase();
+  if (!text || text === '0' || text === 'false' || text === 'no' || text === 'off') return 0;
+  if (text === 'true' || text === 'yes' || text === 'on') return 1;
+  if (!/^\d+$/.test(text)) return 0;
+  const hops = Number(text);
+  return Number.isSafeInteger(hops) && hops > 0 ? hops : 0;
+}
+
+export function clientAddress(headers, remoteAddress = '', { trustProxy = 0 } = {}) {
+  const remote = String(remoteAddress || '') || 'unknown';
+  const hops = Number.isSafeInteger(trustProxy) && trustProxy > 0 ? trustProxy : 0;
+  if (!hops) return remote;
+  const forwarded = String(headers?.['x-forwarded-for'] || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (!forwarded.length) return remote;
+  // Read from the trusted edge inwards. Earlier entries may be supplied by the
+  // caller; only the address appended by the nearest trusted proxy is safe.
+  const candidate = forwarded[Math.max(0, forwarded.length - hops)];
+  return candidate && isIP(candidate) ? candidate : remote;
 }
 
 export function createRateLimiter({ limit, windowMs, maxEntries = 10000 }) {

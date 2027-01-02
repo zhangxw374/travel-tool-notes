@@ -1464,6 +1464,7 @@ body {
   top: 18px;
   left: 50%;
   z-index: 300;
+  box-sizing: border-box;
   max-width: min(92vw, 520px);
   padding: 9px 15px;
   color: var(--dsw-alias-bg-base);
@@ -1473,6 +1474,7 @@ body {
   box-shadow: 0 12px 30px rgba(20, 15, 8, 0.22);
   font-size: 12px;
   line-height: 1.6;
+  overflow-wrap: anywhere;
   text-align: center;
   pointer-events: none;
   opacity: 0;

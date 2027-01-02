@@ -4,6 +4,7 @@ import {
   ANTHROPIC_DEFAULT_MAX_TOKENS,
   buildChatRequest,
   chatTurn,
+  normalizeAiConfig,
   testModelConnection,
   testModelTools,
 } from '../assets/models.js';
@@ -139,6 +140,40 @@ test('chatTurn sends the Anthropic default budget and lets explicit maxTokens ov
     calls.map((call) => call.body.max_tokens),
     [ANTHROPIC_DEFAULT_MAX_TOKENS, 17, 16000],
   );
+});
+
+test('Anthropic output budget can be configured without weakening explicit probe budgets', () => {
+  const configured = normalizeAiConfig({
+    provider: 'anthropic',
+    protocol: 'anthropic',
+    baseUrl: anthropic.baseUrl,
+    model: anthropic.model,
+    apiKey: 'test-key',
+    maxTokens: '4096',
+  });
+  assert.equal(configured.maxTokens, 4096);
+  const configuredBody = JSON.parse(buildChatRequest(configured, {
+    messages: [{ role: 'user', content: '你好' }],
+  }).body);
+  assert.equal(configuredBody.max_tokens, 4096);
+  const probeBody = JSON.parse(buildChatRequest(configured, {
+    messages: [{ role: 'user', content: '你好' }],
+    maxTokens: 16,
+  }).body);
+  assert.equal(probeBody.max_tokens, 16);
+
+  const invalid = normalizeAiConfig({
+    provider: 'anthropic',
+    protocol: 'anthropic',
+    baseUrl: anthropic.baseUrl,
+    model: anthropic.model,
+    maxTokens: '0',
+  });
+  assert.equal(Object.hasOwn(invalid, 'maxTokens'), false);
+  const invalidBody = JSON.parse(buildChatRequest(invalid, {
+    messages: [{ role: 'user', content: '你好' }],
+  }).body);
+  assert.equal(invalidBody.max_tokens, ANTHROPIC_DEFAULT_MAX_TOKENS);
 });
 
 test('Anthropic connection probes keep their explicit small output budgets', async (t) => {
@@ -321,6 +356,150 @@ test('Gemini streaming responses preserve signatures per part and never copy the
     toolContents[0].parts.map((part) => part.functionResponse.name),
     ['get_weather', 'get_weather'],
   );
+});
+
+test('Gemini preserves signed thought and text parts for replay', async (t) => {
+  const thoughtSignature = 'gemini-thought-signature';
+  const textSignature = 'gemini-text-signature';
+  const callSignature = 'gemini-call-signature';
+  installFetch(t, () => jsonResponse({
+    candidates: [{
+      content: {
+        role: 'model',
+        parts: [
+          { text: '先分析天气风险。', thought: true, thoughtSignature },
+          { text: '我来查一下成都天气。', thoughtSignature: textSignature },
+          {
+            functionCall: { name: 'get_weather', args: { city: '成都' } },
+            thoughtSignature: callSignature,
+          },
+        ],
+      },
+      finishReason: 'STOP',
+    }],
+  }));
+
+  const user = [{ role: 'user', content: '请查成都天气' }];
+  const result = await chatTurn(gemini, { messages: user, tools: [weatherTool], stream: false });
+  assert.equal(result.reasoning, '先分析天气风险。');
+  assert.equal(result.text, '我来查一下成都天气。');
+  assert.equal(result.toolCalls[0].thoughtSignature, callSignature);
+  assert.deepEqual(result.geminiParts, [
+    { text: '先分析天气风险。', thought: true, thoughtSignature },
+    { text: '我来查一下成都天气。', thoughtSignature: textSignature },
+    {
+      functionCall: { name: 'get_weather', args: { city: '成都' } },
+      thoughtSignature: callSignature,
+    },
+  ]);
+
+  const after = [
+    ...user,
+    {
+      role: 'assistant',
+      content: result.text,
+      reasoning: result.reasoning,
+      toolCalls: result.toolCalls,
+      geminiParts: result.geminiParts,
+    },
+    {
+      role: 'tool',
+      toolCallId: result.toolCalls[0].id,
+      name: 'get_weather',
+      content: JSON.stringify({ result: '15C' }),
+    },
+  ];
+  const geminiBody = JSON.parse(buildChatRequest(gemini, { messages: after, tools: [weatherTool] }).body);
+  const modelPart = geminiBody.contents.find((content) => content.role === 'model');
+  assert.deepEqual(modelPart.parts, result.geminiParts);
+
+  const openAiBody = JSON.stringify(buildChatRequest(openai, { messages: after }).body);
+  const anthropicBody = JSON.stringify(buildChatRequest(anthropic, { messages: after }).body);
+  for (const body of [openAiBody, anthropicBody]) {
+    assert.equal(body.includes('thoughtSignature'), false);
+    assert.equal(body.includes('geminiParts'), false);
+    assert.equal(body.includes(thoughtSignature), false);
+    assert.equal(body.includes(textSignature), false);
+    assert.equal(body.includes(callSignature), false);
+  }
+});
+
+test('Gemini streamed text and thought signatures are accumulated and replayed', async (t) => {
+  const thoughtSignature = 'stream-thought-signature';
+  const textSignature = 'stream-text-signature';
+  const callSignature = 'stream-call-signature';
+  installFetch(t, () => sseResponse([
+    {
+      candidates: [{
+        content: {
+          role: 'model',
+          parts: [{ text: '想', thought: true, thoughtSignature }],
+        },
+      }],
+    },
+    {
+      candidates: [{
+        content: { role: 'model', parts: [{ text: '一想', thought: true }] },
+      }],
+    },
+    {
+      candidates: [{
+        content: {
+          role: 'model',
+          parts: [{ text: '答', thoughtSignature: textSignature }],
+        },
+      }],
+    },
+    {
+      candidates: [{
+        content: { role: 'model', parts: [{ text: '案' }] },
+      }],
+    },
+    {
+      candidates: [{
+        content: {
+          role: 'model',
+          parts: [{
+            functionCall: { name: 'get_weather', args: { city: '成都' } },
+            thoughtSignature: callSignature,
+          }],
+        },
+      }],
+    },
+    {
+      candidates: [{
+        content: { role: 'model', parts: [] },
+        finishReason: 'STOP',
+      }],
+    },
+  ], 11));
+
+  const user = [{ role: 'user', content: '请查成都天气' }];
+  const result = await chatTurn(gemini, { messages: user, tools: [weatherTool], stream: true });
+  assert.equal(result.reasoning, '想一想');
+  assert.equal(result.text, '答案');
+  assert.deepEqual(result.geminiParts, [
+    { text: '想一想', thought: true, thoughtSignature },
+    { text: '答案', thoughtSignature: textSignature },
+    {
+      functionCall: { name: 'get_weather', args: { city: '成都' } },
+      thoughtSignature: callSignature,
+    },
+  ]);
+
+  const after = [
+    ...user,
+    {
+      role: 'assistant',
+      content: result.text,
+      reasoning: result.reasoning,
+      toolCalls: result.toolCalls,
+      geminiParts: result.geminiParts,
+    },
+  ];
+  const geminiBody = JSON.parse(buildChatRequest(gemini, { messages: after, tools: [weatherTool] }).body);
+  const modelPart = geminiBody.contents.find((content) => content.role === 'model');
+  assert.deepEqual(modelPart.parts, result.geminiParts);
 });
 
 test('Gemini signatures survive multiple sequential chatTurn tool rounds', async (t) => {

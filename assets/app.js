@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1214';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1247';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20270102-1214';
+} from './models.js?v=20270102-1247';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,8 +24,8 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20270102-1214';
-import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1214';
+} from './sync.js?v=20270102-1247';
+import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1247';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -93,6 +93,8 @@ const modelPickerField = document.getElementById('model-picker-field');
 const modelPicker = document.getElementById('model-picker');
 const modelApiKey = document.getElementById('model-api-key');
 const modelToggleKey = document.getElementById('toggle-model-key');
+const modelMaxTokensField = document.getElementById('model-max-tokens-field');
+const modelMaxTokens = document.getElementById('model-max-tokens');
 const modelRemember = document.getElementById('model-remember');
 const modelToolsEnabled = document.getElementById('model-tools-enabled');
 const modelVersionField = document.getElementById('model-version-field');
@@ -286,9 +288,73 @@ function isNarrow() {
   return Boolean(narrowLayoutQuery?.matches);
 }
 
+function captureUiFocus() {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !app.contains(active)) return null;
+  return {
+    id: active.id || '',
+    action: active.dataset.action || '',
+    tab: active.dataset.tab || '',
+    tripId: active.dataset.tripId || '',
+    command: active.dataset.command || '',
+    messageId: active.dataset.messageId || '',
+    inSidebar: Boolean(active.closest('.chat-sidebar')),
+    inTopbar: Boolean(active.closest('.chat-topbar')),
+    inMain: Boolean(active.closest('.chat-main')),
+  };
+}
+
+function restoreUiFocus(descriptor) {
+  if (!descriptor) return false;
+  const candidates = [];
+  if (descriptor.id) {
+    const byId = document.getElementById(descriptor.id);
+    if (byId) candidates.push(byId);
+  }
+  if (descriptor.action) {
+    const scope = descriptor.action === 'toggle-sidebar'
+      ? app
+      : (descriptor.inSidebar
+        ? app.querySelector('.chat-sidebar')
+        : (descriptor.inTopbar
+          ? app.querySelector('.chat-topbar')
+          : (descriptor.inMain ? app.querySelector('.chat-main') : app)));
+    for (const node of scope?.querySelectorAll('[data-action]') || []) {
+      if (node.getAttribute('data-action') !== descriptor.action) continue;
+      if (descriptor.tripId && node.getAttribute('data-trip-id') !== descriptor.tripId) continue;
+      if (descriptor.command && node.getAttribute('data-command') !== descriptor.command) continue;
+      if (descriptor.messageId && node.getAttribute('data-message-id') !== descriptor.messageId) continue;
+      candidates.push(node);
+    }
+  }
+  if (descriptor.tab) {
+    for (const node of app.querySelectorAll('[data-tab]')) {
+      if (node.getAttribute('data-tab') === descriptor.tab) candidates.push(node);
+    }
+  }
+  const target = candidates.find((node) => (
+    node instanceof HTMLElement
+    && !node.closest('[inert]')
+    && !node.disabled
+    && node.getClientRects().length > 0
+  ));
+  if (!target) return false;
+  target.focus({ preventScroll: true });
+  return true;
+}
+
 function handleNarrowLayoutChange(event) {
+  const focus = captureUiFocus();
   sidebarOpen = !event.matches;
-  if (workspace) render('preserve');
+  if (workspace) {
+    render('preserve');
+    if (focus && !restoreUiFocus(focus)) {
+      const fallback = isNarrow()
+        ? app.querySelector('.chat-topbar [data-action="toggle-sidebar"]')
+        : (app.querySelector('#composer-input') || app.querySelector('.chat-topbar [data-action="toggle-sidebar"]'));
+      fallback?.focus({ preventScroll: true });
+    }
+  }
 }
 
 const COMPASS_MARK = `
@@ -2297,9 +2363,14 @@ function buildAiHistory(trip) {
   const selected = [];
   let chars = 0;
   for (let index = messages.length - 1; index >= 0 && selected.length < AI_HISTORY_LIMIT; index -= 1) {
-    const text = clipText(messages[index].text.trim(), AI_HISTORY_MESSAGE_CHARS);
+    const message = messages[index];
+    const text = clipText(message.text.trim(), AI_HISTORY_MESSAGE_CHARS);
     if (selected.length > 0 && chars + text.length > AI_HISTORY_CHARS) break;
-    selected.unshift({ role: messages[index].role, content: text });
+    const historyMessage = { role: message.role, content: text };
+    if (message.role === 'assistant' && Array.isArray(message.meta?.geminiParts) && message.meta.geminiParts.length) {
+      historyMessage.geminiParts = message.meta.geminiParts;
+    }
+    selected.unshift(historyMessage);
     chars += text.length;
   }
   return selected;
@@ -3133,6 +3204,7 @@ async function runAiConversation(entry, history, system, config, toolsEnabled) {
       },
     });
     if (entry.cancelled) throw aiAbortError();
+    entry.geminiParts = Array.isArray(result.geminiParts) && result.geminiParts.length ? result.geminiParts : [];
     if (!result.toolCalls?.length || !toolsEnabled) {
       return { text: result.text || '', finishReason: result.finishReason || '', actions: entry.actions };
     }
@@ -3141,6 +3213,7 @@ async function runAiConversation(entry, history, system, config, toolsEnabled) {
       content: result.text || '',
       toolCalls: result.toolCalls,
       reasoning: result.reasoning || '',
+      ...(result.geminiParts?.length ? { geminiParts: result.geminiParts } : {}),
     });
     entry.liveText = '';
     entry.phase = '正在执行行程操作…';
@@ -3189,6 +3262,7 @@ async function runAiConversation(entry, history, system, config, toolsEnabled) {
       updateLiveAiRow(entry);
     },
   });
+  entry.geminiParts = Array.isArray(final.geminiParts) && final.geminiParts.length ? final.geminiParts : [];
   return { text: final.text || '', finishReason: final.finishReason || '', actions: entry.actions };
 }
 
@@ -3235,6 +3309,7 @@ function startAiRequest(trip, config, triggerMessageId = null, images = []) {
     liveText: '',
     phase: '正在生成回复…',
     actions: [],
+    geminiParts: [],
     createdTripId: null,
   };
   pendingAi.set(originTripId, entry);
@@ -3320,6 +3395,7 @@ function startAiRequest(trip, config, triggerMessageId = null, images = []) {
       model: snapshot.model,
     };
     if (entry.actions.length) meta.actions = entry.actions;
+    if (status === 'ok' && Array.isArray(entry.geminiParts) && entry.geminiParts.length) meta.geminiParts = entry.geminiParts;
     addChatMessage(current, 'assistant', finalText, meta);
     if (entry.actions.length) {
       setAiUndo(undoSnapshot, originTripId, entry.tripId, entry.createdTripId);
@@ -3835,7 +3911,7 @@ function handleInstruction(trip, text) {
 function prepareNewTripForm(trip) {
   const creating = isBlankTripData(trip);
   newTripForm.reset();
-  newTripError.textContent = '';
+  clearNewTripFieldError();
   const planning = planningForEditor(trip);
   const fields = newTripForm.elements;
   fields.namedItem('title').value = trip.title;
@@ -3896,8 +3972,36 @@ function openEditTripDialog(trip) {
 
 function openImportDialog() {
   importForm.reset();
-  importError.textContent = '';
+  clearImportError();
   importDialog.showModal();
+}
+
+function clearImportError() {
+  importError.textContent = '';
+  for (const field of [importText, importFile]) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
+}
+
+function showImportError(message, field = importText) {
+  importError.textContent = message;
+  for (const item of [importText, importFile]) {
+    if (item === field) {
+      item.setAttribute('aria-invalid', 'true');
+      item.setAttribute('aria-describedby', 'import-error');
+    } else {
+      item.removeAttribute('aria-invalid');
+      item.removeAttribute('aria-describedby');
+    }
+  }
+  field?.focus();
+}
+
+function clearRenameTripError() {
+  renameTripError.textContent = '';
+  renameTripInput.removeAttribute('aria-invalid');
+  renameTripInput.removeAttribute('aria-describedby');
 }
 
 function openRenameTripDialog(tripId) {
@@ -3908,7 +4012,7 @@ function openRenameTripDialog(tripId) {
     return;
   }
   renameTripId = trip.id;
-  renameTripError.textContent = '';
+  clearRenameTripError();
   renameTripInput.value = trip.title;
   if (isNarrow() && sidebarOpen) {
     sidebarOpen = false;
@@ -3921,9 +4025,13 @@ function openRenameTripDialog(tripId) {
 
 function handleRenameTripSubmit(event) {
   event.preventDefault();
+  clearRenameTripError();
   const title = renameTripInput.value.trim().slice(0, 80);
   if (!title) {
     renameTripError.textContent = '请填写对话名称。';
+    renameTripInput.setAttribute('aria-invalid', 'true');
+    renameTripInput.setAttribute('aria-describedby', 'rename-trip-error');
+    renameTripInput.focus();
     return;
   }
   const trip = workspace?.trips?.find((item) => item.id === renameTripId);
@@ -3933,6 +4041,8 @@ function handleRenameTripSubmit(event) {
   }
   if (pendingAi.has(trip.id)) {
     renameTripError.textContent = 'AI 正在生成回复，请先停止或等待完成后再重命名。';
+    renameTripInput.setAttribute('aria-describedby', 'rename-trip-error');
+    renameTripInput.focus();
     return;
   }
   trip.title = title;
@@ -4204,7 +4314,9 @@ function confirmPlanningAuditItem(key) {
 function clearNewTripFieldError() {
   newTripError.textContent = '';
   for (const name of ['title', 'date']) {
-    newTripForm.elements.namedItem(name)?.removeAttribute('aria-invalid');
+    const field = newTripForm.elements.namedItem(name);
+    field?.removeAttribute('aria-invalid');
+    field?.removeAttribute('aria-describedby');
   }
 }
 
@@ -4215,6 +4327,7 @@ function showNewTripError(message) {
   else if (/日期/.test(message)) field = newTripForm.elements.namedItem('date');
   if (field) {
     field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', 'new-trip-error');
     field.focus();
   } else {
     newTripError.focus();
@@ -4324,17 +4437,17 @@ function applyRouteModelToCurrent(rawModel) {
 
 function handleImportSubmit(event) {
   event.preventDefault();
-  importError.textContent = '';
+  clearImportError();
   const rawText = importText.value.trim();
   if (!rawText) {
-    importError.textContent = '请选择文件或粘贴 JSON。';
+    showImportError('请选择文件或粘贴 JSON。');
     return;
   }
   let parsed;
   try {
     parsed = JSON.parse(rawText);
   } catch (error) {
-    importError.textContent = `JSON 解析失败：${String(error?.message || error)}`;
+    showImportError(`JSON 解析失败：${String(error?.message || error)}`);
     return;
   }
   try {
@@ -4358,7 +4471,7 @@ function handleImportSubmit(event) {
     }
     if (incoming) mergeImportedState(incoming, recoveryNote);
   } catch (error) {
-    importError.textContent = String(error?.message || error);
+    showImportError(String(error?.message || error));
   }
 }
 
@@ -4394,6 +4507,7 @@ function refreshModelFormMeta() {
   const protocol = modelProtocol.value;
   const azure = protocol === 'azure';
   modelVersionField.hidden = !azure;
+  modelMaxTokensField.hidden = protocol !== 'anthropic';
   if (azure && !modelApiVersion.value) modelApiVersion.value = provider?.apiVersion || '2024-10-21';
   modelBase.placeholder = azure
     ? 'https://YOUR-RESOURCE.openai.azure.com'
@@ -4421,6 +4535,7 @@ function applyProviderPreset(providerId, { clearKey = false } = {}) {
   modelBase.value = provider.baseUrl || '';
   modelName.value = provider.defaultModel || '';
   modelApiVersion.value = provider.apiVersion || '2024-10-21';
+  modelMaxTokens.value = '';
   if (clearKey) modelApiKey.value = '';
   resetModelPicker();
   refreshModelFormMeta();
@@ -4437,6 +4552,7 @@ function fillModelForm(config) {
   modelRemember.checked = config.rememberKey !== false;
   modelToolsEnabled.checked = config.toolsEnabled !== false;
   modelApiVersion.value = config.apiVersion || provider.apiVersion || '2024-10-21';
+  modelMaxTokens.value = config.maxTokens ? String(config.maxTokens) : '';
   resetModelPicker();
   refreshModelFormMeta();
 }
@@ -4460,6 +4576,7 @@ function readModelForm() {
     rememberKey: storageOK && modelRemember.checked,
     toolsEnabled: modelToolsEnabled.checked,
     apiVersion: modelApiVersion.value.trim(),
+    maxTokens: modelProtocol.value === 'anthropic' ? modelMaxTokens.value.trim() : '',
     keyRequired: requiredByProvider || Boolean(apiKey) || (sameEndpoint && aiConfig.keyRequired === true),
   };
 }
@@ -4481,12 +4598,16 @@ function validateModelDraft(draft, { requireModel = true } = {}) {
     return draft.protocol === 'azure' ? '请填写 Azure 部署名。' : '请填写模型名，或先点「获取模型列表」选择。';
   }
   if (draft.protocol === 'azure' && !draft.apiVersion) return '请填写 Azure API 版本。';
+  if (draft.protocol === 'anthropic' && draft.maxTokens
+    && (!/^\d+$/.test(draft.maxTokens) || Number(draft.maxTokens) < 1)) {
+    return 'Anthropic 最大输出 tokens 必须是正整数；留空则使用 8192。';
+  }
   return '';
 }
 
 function setModelActionBusy(busy, kind = '') {
   const azure = modelProtocol.value === 'azure';
-  for (const field of [modelProvider, modelProtocol, modelBase, modelName, modelPicker, modelApiKey, modelApiVersion]) {
+  for (const field of [modelProvider, modelProtocol, modelBase, modelName, modelPicker, modelApiKey, modelMaxTokens, modelApiVersion]) {
     field.disabled = busy;
   }
   modelRemember.disabled = busy || !storageOK;
@@ -5375,6 +5496,18 @@ function handleModelClear() {
   showToast('已清除模型配置，AI 对话已关闭。');
 }
 
+function restoreFocusAfterDialogClose() {
+  window.setTimeout(() => {
+    if (document.querySelector('dialog[open]')) return;
+    const active = document.activeElement;
+    if (active && app.contains(active)) return;
+    const fallback = isNarrow()
+      ? app.querySelector('.chat-topbar [data-action="toggle-sidebar"]')
+      : (app.querySelector('.chat-topbar [data-action="toggle-sidebar"]') || app.querySelector('#composer-input'));
+    fallback?.focus({ preventScroll: true });
+  }, 0);
+}
+
 function wireStaticUi() {
   narrowLayoutQuery?.addEventListener?.('change', handleNarrowLayoutChange);
   populateModelSelects();
@@ -5391,18 +5524,26 @@ function wireStaticUi() {
       pointerStartedOnBackdrop = false;
       if (closeFromBackdrop) dialog.close();
     });
-    dialog.addEventListener('close', () => { pointerStartedOnBackdrop = false; });
+    dialog.addEventListener('close', () => {
+      pointerStartedOnBackdrop = false;
+      restoreFocusAfterDialogClose();
+    });
   }
   newTripForm.addEventListener('submit', handleNewTripSubmit);
   newTripForm.addEventListener('input', (event) => {
     const target = event.target;
     if (target?.getAttribute?.('aria-invalid') === 'true') {
       target.removeAttribute('aria-invalid');
+      target.removeAttribute('aria-describedby');
       newTripError.textContent = '';
     }
   });
   importForm.addEventListener('submit', handleImportSubmit);
   renameTripForm.addEventListener('submit', handleRenameTripSubmit);
+  renameTripForm.addEventListener('input', clearRenameTripError);
+  importText.addEventListener('input', () => {
+    if (importError.textContent || importText.getAttribute('aria-invalid') === 'true') clearImportError();
+  });
   deleteTripConfirmButton.addEventListener('click', confirmDeleteTrip);
   modelForm.addEventListener('submit', handleModelSubmit);
   modelProvider.addEventListener('change', handleModelProviderChange);
@@ -5462,16 +5603,17 @@ function wireStaticUi() {
   importFile.addEventListener('change', async () => {
     const file = importFile.files?.[0];
     if (!file) return;
+    clearImportError();
     if (file.size > 5 * 1024 * 1024) {
-      importError.textContent = '文件过大；导入文件请控制在 5 MB 以内。';
       importFile.value = '';
+      showImportError('文件过大；导入文件请控制在 5 MB 以内。', importFile);
       return;
     }
     try {
       importText.value = await file.text();
-      importError.textContent = '';
+      clearImportError();
     } catch (error) {
-      importError.textContent = `文件读取失败：${String(error?.message || error)}`;
+      showImportError(`文件读取失败：${String(error?.message || error)}`, importFile);
     }
   });
 

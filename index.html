@@ -8,10 +8,10 @@
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <!-- 发布静态资源时同步更新 ?v=...，避免 GitHub Pages 的缓存继续返回旧文件。 -->
-  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20270102-1214">
-  <link rel="stylesheet" href="./assets/base.css?v=20270102-1214">
-  <link rel="stylesheet" href="./assets/site.css?v=20270102-1214">
-  <link rel="stylesheet" href="./assets/chat.css?v=20270102-1214">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20270102-1247">
+  <link rel="stylesheet" href="./assets/base.css?v=20270102-1247">
+  <link rel="stylesheet" href="./assets/site.css?v=20270102-1247">
+  <link rel="stylesheet" href="./assets/chat.css?v=20270102-1247">
 </head>
 <body>
   <div id="app">
@@ -33,11 +33,12 @@
         <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
       </div>
       <p id="new-trip-intro" class="sheet-intro">填写你能确定的条件；不确定的可以留空，让 AI 在对话里追问或查证。这里只建立行程档案，不会复制或继承其他行程的日期、同行者、证据和路线。</p>
-      <form id="new-trip-form">
+      <form id="new-trip-form" novalidate>
         <label class="web-field">
           <span>行程名称</span>
-          <input id="new-trip-title-input" name="title" maxlength="80" autocomplete="off" required placeholder="例如：成都周末" autofocus aria-describedby="new-trip-error">
+          <input id="new-trip-title-input" name="title" maxlength="80" autocomplete="off" required placeholder="例如：成都周末" autofocus>
         </label>
+        <p id="new-trip-error" class="web-form-error" role="alert" tabindex="-1"></p>
         <label class="web-field">
           <span>目的地（城市 / 区域）</span>
           <input id="new-trip-destination-input" name="destination" maxlength="80" autocomplete="off" placeholder="例如：成都、澳门、京都">
@@ -45,7 +46,7 @@
         <div class="web-form-grid">
           <label class="web-field">
             <span>出发日期</span>
-            <input id="new-trip-date-input" name="date" type="date" required aria-describedby="new-trip-error">
+            <input id="new-trip-date-input" name="date" type="date" required>
           </label>
           <label class="web-field">
             <span>行程天数</span>
@@ -158,7 +159,6 @@
             <textarea id="new-trip-preferences-input" name="preferences" rows="3" maxlength="1000" placeholder="例如：不想早起；希望每天下午有休息；想避开人流"></textarea>
           </label>
         </details>
-        <p id="new-trip-error" class="web-form-error" role="alert" tabindex="-1"></p>
         <div class="sheet-actions">
           <button type="button" class="web-btn" data-close>取消</button>
           <button id="new-trip-submit" type="submit" class="web-btn web-btn-primary">创建空白行程</button>
@@ -203,7 +203,7 @@
         <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
       </div>
       <p class="sheet-intro">只修改左侧对话名称，不会改动这趟旅行的其他内容。</p>
-      <form id="rename-trip-form">
+      <form id="rename-trip-form" novalidate>
         <label class="web-field">
           <span>对话名称</span>
           <input id="rename-trip-input" name="title" maxlength="80" autocomplete="off" required>
@@ -352,6 +352,10 @@
             <button type="button" class="web-btn" id="toggle-model-key" aria-controls="model-api-key" aria-pressed="false">显示</button>
           </div>
         </label>
+        <label class="web-field" id="model-max-tokens-field" hidden>
+          <span>最大输出 tokens（Anthropic，可选）</span>
+          <input id="model-max-tokens" name="maxTokens" type="number" min="1" step="1" inputmode="numeric" autocomplete="off" placeholder="留空默认 8192；旧模型可填 4096">
+        </label>
         <label class="web-field" id="model-version-field" hidden>
           <span>Azure API 版本</span>
           <input id="model-api-version" name="apiVersion" type="text" autocomplete="off" spellcheck="false" placeholder="2024-10-21">
@@ -380,7 +384,7 @@
   </dialog>
 
   <noscript>这个页面需要 JavaScript 来显示行程、运行求解器并连接模型。</noscript>
-  <script type="module" src="./assets/app.js?v=20270102-1214"></script>
+  <script type="module" src="./assets/app.js?v=20270102-1247"></script>
   <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes","githubOAuthClientId":"Ov23li5uf0SgfK2B3Tn4"}</script>
 </body>
 </html>

@@ -3,7 +3,8 @@ export const MODEL_STORAGE_KEY = 'travel-tool-notes.ai.v1';
 // Anthropic 的 max_tokens 是必填项，超过模型自身输出上限才会被拒绝。2048 会在
 // 较长的 routeModel 工具参数写到一半时截断；8192 能容纳整段路线模型并给普通
 // 回复留出余量，也落在 Claude 3.5 及更新常见模型的输出上限内。调用方仍可通过
-// maxTokens 显式覆盖（连接测试使用小值，或为更大模型设置更高上限）。
+// maxTokens 显式覆盖（连接测试使用小值）；用户也可在模型设置中保存 maxTokens
+//（旧模型可设为 4096 等更低值），未设置时使用这个默认值。
 export const ANTHROPIC_DEFAULT_MAX_TOKENS = 8192;
 
 export const PROTOCOLS = [
@@ -243,6 +244,10 @@ export function normalizeAiConfig(raw) {
     toolsEnabled: raw.toolsEnabled !== false,
     apiVersion: text(raw.apiVersion, 64) || provider.apiVersion || '',
   };
+  const maxTokens = typeof raw.maxTokens === 'number'
+    ? raw.maxTokens
+    : (typeof raw.maxTokens === 'string' && raw.maxTokens.trim() ? Number(raw.maxTokens) : NaN);
+  if (Number.isInteger(maxTokens) && maxTokens > 0) config.maxTokens = maxTokens;
   if (typeof raw.keyRequired === 'boolean') config.keyRequired = raw.keyRequired;
   return config;
 }
@@ -336,6 +341,29 @@ export function normalizeChatMessages(messages) {
   return merged;
 }
 
+function sanitizeGeminiParts(parts) {
+  const result = [];
+  for (const raw of Array.isArray(parts) ? parts : []) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const part = {};
+    if (typeof raw.text === 'string' && raw.text) part.text = raw.text;
+    if (raw.thought === true) part.thought = true;
+    if (typeof raw.thoughtSignature === 'string' && raw.thoughtSignature) {
+      part.thoughtSignature = raw.thoughtSignature;
+    }
+    if (raw.functionCall && typeof raw.functionCall === 'object' && !Array.isArray(raw.functionCall)
+      && typeof raw.functionCall.name === 'string' && raw.functionCall.name) {
+      const args = raw.functionCall.args;
+      part.functionCall = {
+        name: raw.functionCall.name,
+        args: args && typeof args === 'object' && !Array.isArray(args) ? { ...args } : {},
+      };
+    }
+    if (Object.keys(part).length) result.push(part);
+  }
+  return result;
+}
+
 function normalizeThreadMessages(messages) {
   const merged = [];
   for (const raw of Array.isArray(messages) ? messages : []) {
@@ -353,6 +381,7 @@ function normalizeThreadMessages(messages) {
     }
     const content = String(raw.content ?? '').trim();
     const toolCalls = Array.isArray(raw.toolCalls) ? raw.toolCalls.filter((call) => call && call.name) : [];
+    const geminiParts = raw.role === 'assistant' ? sanitizeGeminiParts(raw.geminiParts) : [];
     const images = raw.role === 'user'
       ? (Array.isArray(raw.images) ? raw.images : [])
         .map((image) => {
@@ -363,15 +392,17 @@ function normalizeThreadMessages(messages) {
         })
         .filter(Boolean)
       : [];
-    if (!content && !(raw.role === 'assistant' && toolCalls.length) && !images.length) continue;
+    if (!content && !(raw.role === 'assistant' && toolCalls.length) && !images.length && !geminiParts.length) continue;
     const last = merged[merged.length - 1];
-    if (last && last.role === raw.role && !last.toolCalls?.length && !toolCalls.length && !images.length && !last.images?.length) {
+    if (last && last.role === raw.role && !last.toolCalls?.length && !toolCalls.length
+      && !images.length && !last.images?.length && !last.geminiParts?.length && !geminiParts.length) {
       last.content += `\n\n${content}`;
       continue;
     }
     const item = { role: raw.role, content };
     if (images.length) item.images = images;
     if (raw.role === 'assistant') {
+      if (geminiParts.length) item.geminiParts = geminiParts;
       if (toolCalls.length) {
         item.toolCalls = toolCalls.map((call) => {
           const normalizedCall = {
@@ -496,20 +527,26 @@ function toGeminiContents(messages) {
       appendRoleParts(out, 'user', parts);
     } else if (message.role === 'assistant') {
       const parts = [];
-      if (message.content) parts.push({ text: message.content });
-      for (const call of message.toolCalls || []) {
-        let args = {};
-        try { args = JSON.parse(call.arguments || '{}'); } catch { args = {}; }
-        const part = {
-          functionCall: {
-            name: call.name,
-            args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
-          },
-        };
-        if (typeof call.thoughtSignature === 'string' && call.thoughtSignature) {
-          part.thoughtSignature = call.thoughtSignature;
+      if (Array.isArray(message.geminiParts) && message.geminiParts.length) {
+        for (const part of message.geminiParts) {
+          parts.push(JSON.parse(JSON.stringify(part)));
         }
-        parts.push(part);
+      } else {
+        if (message.content) parts.push({ text: message.content });
+        for (const call of message.toolCalls || []) {
+          let args = {};
+          try { args = JSON.parse(call.arguments || '{}'); } catch { args = {}; }
+          const part = {
+            functionCall: {
+              name: call.name,
+              args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+            },
+          };
+          if (typeof call.thoughtSignature === 'string' && call.thoughtSignature) {
+            part.thoughtSignature = call.thoughtSignature;
+          }
+          parts.push(part);
+        }
       }
       appendRoleParts(out, 'model', parts);
     } else if (message.role === 'tool') {
@@ -574,9 +611,12 @@ export function buildChatRequest(config, { system = '', messages = [], tools = [
       body.tool_choice = 'auto';
     }
   } else if (config.protocol === 'anthropic') {
+    const configuredMaxTokens = Number.isInteger(config.maxTokens) && config.maxTokens > 0
+      ? config.maxTokens
+      : ANTHROPIC_DEFAULT_MAX_TOKENS;
     body = {
       model: config.model,
-      max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? Math.floor(maxTokens) : ANTHROPIC_DEFAULT_MAX_TOKENS,
+      max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? Math.floor(maxTokens) : configuredMaxTokens,
       messages: toAnthropicMessages(normalized),
       stream: Boolean(stream),
     };
@@ -670,6 +710,7 @@ function newTurnState() {
     toolCalls: [],
     openAiToolCalls: [],
     anthropicTools: new Map(),
+    geminiParts: [],
   };
 }
 
@@ -767,23 +808,68 @@ function consumeGeminiChunk(state, data, onText) {
   const candidate = data.candidates?.[0];
   const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
   for (const part of parts) {
+    const signature = typeof part?.thoughtSignature === 'string' && part.thoughtSignature ? part.thoughtSignature : '';
     if (typeof part?.text === 'string') {
-      if (part.thought === true) state.reasoning += part.text;
+      const thought = part.thought === true;
+      if (thought) state.reasoning += part.text;
       else appendText(state, part.text, onText);
+      if (part.text) {
+        const kind = thought ? 'thought' : 'text';
+        const last = state.geminiParts[state.geminiParts.length - 1];
+        if (last?.kind === kind) {
+          last.text += part.text;
+          if (signature) last.signature = signature;
+        } else {
+          state.geminiParts.push({ kind, text: part.text, signature });
+        }
+      } else if (signature) {
+        const last = state.geminiParts[state.geminiParts.length - 1];
+        if (last) last.signature = signature;
+        else state.geminiParts.push({ kind: thought ? 'thought' : 'text', text: '', signature });
+      }
     } else if (part?.functionCall) {
       const call = {
         id: `gemini-${state.toolCalls.length + 1}`,
         name: String(part.functionCall.name || ''),
         arguments: JSON.stringify(part.functionCall.args || {}),
       };
-      if (typeof part.thoughtSignature === 'string' && part.thoughtSignature) {
-        call.thoughtSignature = part.thoughtSignature;
-      }
+      if (signature) call.thoughtSignature = signature;
       state.toolCalls.push(call);
+      state.geminiParts.push({ kind: 'functionCall', toolIndex: state.toolCalls.length - 1, signature });
+    } else if (signature) {
+      const last = state.geminiParts[state.geminiParts.length - 1];
+      if (last) last.signature = signature;
     }
   }
   if (candidate?.finishReason) state.finishReason = candidate.finishReason;
   else if (data.promptFeedback?.blockReason) state.finishReason = data.promptFeedback.blockReason;
+}
+
+function geminiPartsFromState(state) {
+  const result = [];
+  for (const segment of state.geminiParts) {
+    if (segment.kind === 'functionCall') {
+      const call = state.toolCalls[segment.toolIndex];
+      if (!call?.name) continue;
+      let args = {};
+      try { args = JSON.parse(call.arguments || '{}'); } catch { args = {}; }
+      const part = {
+        functionCall: {
+          name: call.name,
+          args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+        },
+      };
+      const signature = segment.signature || call.thoughtSignature;
+      if (signature) part.thoughtSignature = signature;
+      result.push(part);
+    } else {
+      const part = { text: segment.text || '' };
+      if (segment.kind === 'thought') part.thought = true;
+      if (segment.signature) part.thoughtSignature = segment.signature;
+      result.push(part);
+    }
+  }
+  return result;
 }
 
 function finalizeToolCalls(protocol, state) {
@@ -950,6 +1036,7 @@ export async function chatTurn(config, {
     reasoning: state.reasoning,
     finishReason: state.finishReason,
     toolCalls: finalizeToolCalls(config.protocol, state),
+    ...(config.protocol === 'gemini' ? { geminiParts: geminiPartsFromState(state) } : {}),
   };
 }
 

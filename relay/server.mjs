@@ -7,10 +7,12 @@ import {
   createRateLimiter,
   isAllowedRelayHost,
   parseHostAllowlist,
+  parseOriginAllowlist,
+  parseTrustProxyHops,
 } from './guard.mjs';
 
 const UPSTREAM = process.env.RELAY_UPSTREAM || 'https://mintcn.macaron.xin';
-const ALLOWED_ORIGINS = new Set(['https://zhangxw374.github.io']);
+const ALLOWED_ORIGINS = parseOriginAllowlist(process.env.RELAY_ALLOWED_ORIGINS, ['https://zhangxw374.github.io']);
 const DEFAULT_ALLOWED_HOSTS = ['preview-1723e70eb5eef967.up.railway.app'];
 const ALLOWED_HOSTS = parseHostAllowlist(process.env.RELAY_ALLOWED_HOSTS, DEFAULT_ALLOWED_HOSTS);
 const ROUTES = new Map([
@@ -18,7 +20,8 @@ const ROUTES = new Map([
   ['/v1/messages', 'POST'],
   ['/v1/models', 'GET'],
 ]);
-const MAX_BODY_BYTES = 8_000_000;
+const MAX_BODY_BYTES = positiveInteger(process.env.RELAY_MAX_BODY_BYTES, 8_000_000);
+const TRUST_PROXY_HOPS = parseTrustProxyHops(process.env.RELAY_TRUST_PROXY);
 const requestedPort = Number(process.env.PORT);
 const PORT = Number.isInteger(requestedPort) && requestedPort >= 0 && requestedPort <= 65535 ? requestedPort : 8080;
 const UPSTREAM_TIMEOUT_MS = positiveInteger(process.env.RELAY_UPSTREAM_TIMEOUT_MS, 60000);
@@ -75,6 +78,68 @@ function sendJson(res, status, data, cors = {}) {
     'Content-Length': Buffer.byteLength(body),
   });
   res.end(body);
+}
+
+function rejectOversizedRequest(req, res, cors) {
+  const close = () => {
+    if (req.destroyed) return;
+    req.on('error', () => {});
+    req.destroy();
+  };
+  res.once('finish', close);
+  res.once('close', close);
+  if (!res.headersSent) {
+    sendJson(res, 413, { error: { message: 'Request body too large' } }, { ...cors, Connection: 'close' });
+  }
+}
+
+function readRequestBody(req, res, cors, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    const cleanup = () => {
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('aborted', onAborted);
+    };
+    const onData = (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        settled = true;
+        req.pause();
+        cleanup();
+        rejectOversizedRequest(req, res, cors);
+        resolve(null);
+        return;
+      }
+      chunks.push(chunk);
+    };
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks));
+    };
+    const onError = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const onAborted = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Request aborted'));
+    };
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
+  });
 }
 
 function decodeHtml(value) {
@@ -588,7 +653,8 @@ async function handle(req, res) {
   if (!allowed) return sendJson(res, 403, { error: { message: 'Origin not allowed' } });
   const rateGroup = rateLimitGroup(url.pathname);
   if (rateGroup) {
-    const rate = rateLimiters[rateGroup].take(`${rateGroup}:${clientAddress(req.headers, req.socket.remoteAddress)}`);
+    const address = clientAddress(req.headers, req.socket.remoteAddress, { trustProxy: TRUST_PROXY_HOPS });
+    const rate = rateLimiters[rateGroup].take(`${rateGroup}:${address}`);
     if (!rate.allowed) {
       return sendJson(res, 429, { error: { message: 'Too many requests' } }, {
         ...cors,
@@ -625,19 +691,18 @@ async function handle(req, res) {
   if (req.method === 'POST') {
     const declaredLength = Number(req.headers['content-length'] || 0);
     if (declaredLength > MAX_BODY_BYTES) {
-      return sendJson(res, 413, { error: { message: 'Request body too large' } }, cors);
+      rejectOversizedRequest(req, res, cors);
+      return;
     }
-    const chunks = [];
-    let total = 0;
-    for await (const chunk of req) {
-      total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
-        req.destroy();
-        return;
+    try {
+      body = await readRequestBody(req, res, cors, MAX_BODY_BYTES);
+    } catch {
+      if (!res.headersSent && !res.destroyed) {
+        sendJson(res, 400, { error: { message: 'Could not read request body' } }, cors);
       }
-      chunks.push(chunk);
+      return;
     }
-    body = Buffer.concat(chunks);
+    if (body === null) return;
     headers['Content-Type'] = req.headers['content-type'] || 'application/json';
   }
 

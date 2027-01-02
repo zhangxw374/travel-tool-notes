@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：按独立审查报告修复已确认的数据一致性、条件核对、模型协议、求解性能和界面问题，并补可执行测试与 CI。
-- 当前交付状态：第一批数据安全修复已上线（功能提交 `e9f64fd`）；第二批求解器/条件核对、模型协议、自动同步和工具上下文修复已上线（功能提交 `5cfa9c3`）；第三批求解器搜索预算与界面/无障碍修复已上线（功能提交 `f780601`）；第四批 relay Host/限流/超时、同步口令安全与本机配额提示已通过交付门禁并上线核对（功能提交 `7a905bb`）。剩余主要是 relay 公网部署、低优先项和真机验证。真实 GitHub 设备码授权仍需用户回来完成。
+- 当前交付状态：第一批数据安全修复已上线（功能提交 `e9f64fd`）；第二批求解器/条件核对、模型协议、自动同步和工具上下文修复已上线（功能提交 `5cfa9c3`）；第三批求解器搜索预算与界面/无障碍修复已上线（功能提交 `f780601`）；第四批 relay Host/限流/超时、同步口令安全与本机配额提示已通过交付门禁并上线核对（功能提交 `7a905bb`）；并按用户要求把并行产生的 toast 主题色修正纳入提交并上线（`88ef758`）。剩余主要是 relay 公网部署、低优先项和真机验证。真实 GitHub 设备码授权仍需用户回来完成。
 - 验收标准：跨天转场可解；条件核对不再把已确认反例报成通过；Claude/Gemini 多轮工具调用协议正确；自动同步在空白、删除和失败场景可见且不反复拉取；求解器达到工作量上限时不冻结数十秒且不误报不可行；表单错误、弹窗拖选、键盘焦点、朗读状态、长文本和对比度可用；relay 校验 Host、按 IP 分组限流并在上游超时返回 504；同步口令未经成功验证不覆盖已保存口令，改用新口令上传已有备份前会确认；配额失败有明确提示；`npm test` 与交付门禁可复跑。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、独立邮箱/密码账号、通用街道底图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
@@ -14,7 +14,7 @@
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
 - 审查报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-review-2026-12-31.md`
-- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已发布第四批功能提交 `7a905bb` 和门禁验证状态 `c1087b5`。
+- 版本控制 / 分支：Git；`main` 与 `gh-pages` 已包含第四批功能提交 `7a905bb`、门禁及线上状态提交 `c1087b5`/`5770f7b`，以及 toast 主题修正 `88ef758`。
 - 基准提交 / 当前功能提交：上一状态 `9ee211a Record search budget and accessibility batch verification`；第四批 `7a905bb Harden relay and sync credential handling`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 确定性求解器和条件核对器；`assets/sync.js` Web Crypto + GitHub Gist；`relay/server.mjs` Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
@@ -33,9 +33,9 @@
 
 ## 4. 改动范围
 
-- 修改文件（第四批）：`assets/app.js`、`index.html`、`README.md`、`relay/server.mjs`、`relay/README.md`、`tests/syntax.test.mjs`、`PROJECT_STATE.md`。
+- 修改文件（第四批）：`assets/app.js`、`index.html`、`README.md`、`relay/server.mjs`、`relay/README.md`、`tests/syntax.test.mjs`、`PROJECT_STATE.md`；补充 `assets/chat.css`（toast 使用根级主题 token）。
 - 新增文件（第四批）：`relay/guard.mjs`、`tests/relay-guard.test.mjs`、`tests/relay.test.mjs`。
-- 未提交 / 未合并内容：第四批代码、测试、文档和资源版本 `20270102-0957`（app/base/site/icon 等）已提交并同步到 `gh-pages`；当前只有本交接状态文件的线上核对更新待提交。工作区仍有并行的 `assets/chat.css` toast 样式改动和 index 中对应的 `?v=20261231-1750` 引用，不属于本次审查修复；必须保留、不要回退。
+- 未提交 / 未合并内容：第四批代码、测试、文档、资源版本 `20270102-0957`、`assets/chat.css` toast 修正及 index 的 `chat.css?v=20261231-1750` 引用均已提交并同步到 `gh-pages`；当前只有本交接状态文件的线上核对更新待提交。无其他未提交改动。
 - 其他未完成改动：`projects/travel-planner-relay` 已同步新的 `server.mjs`、`guard.mjs` 和 README；但公网 Railway 服务仍运行旧版本，需要部署后才会带 Host 校验/限流/超时。
 
 ## 5. 验证证据
@@ -55,10 +55,10 @@
 | Relay 防护 | `node --test tests/relay-guard.test.mjs tests/relay.test.mjs`（包含在 `npm test`） | 通过 | 错误 Host 返回 403；`/health` 无 upstream 字段；同一 IP 第 3 次 `/v1/models` 返回 429 且 `Retry-After>=1`，上游只收到 2 次请求；上游延迟响应头时 120 ms 配置返回 504；guard 的窗口/键隔离/转发地址测试通过 |
 | 同步口令与配额 | 独立 Chromium 自动化 | 通过 | 已有已验证口令时，草稿新口令切换“记住”后存储仍是旧口令；已有 Gist 使用不同口令上传先弹确认，取消时 PATCH 为 0、状态“已取消上传”；确认后 1 次 PATCH，存储口令更新为已验证的新值。模拟 `setItem` 配额异常后显示“本机保存失败”和“仅本次会话” |
 | 多标签/断点 | 第一批浏览器复测 | 通过 | 第二标签保存前合并外部新行程；跨 900px 断点重渲染，main 不 inert、输入框可聚焦 |
-| 交付门禁 | `node scripts/check-web-project.mjs /private/tmp/ttn-gate-7a905bb --url http://127.0.0.1:8899/ --out /Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-100027 --audit --json` | 通过 | 2027-01-02 10:00（Asia/Shanghai），退出码 0；在 `7a905bb` 的干净 worktree 上本地服务端口 8899；`scripts`（npm test）49/49 通过；`web-smoke` Chrome/WebKit×桌面/手机四组均 200 且 0 错误；Lighthouse performance=0.84、accessibility=1、best-practices=1、seo=1；报告 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-100027/web-gate.json`（含 `web-smoke/report.json`、四张截图、`web-audit/lighthouse.report.html/.json`） |
-| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 索引含 4 处 `v=20270102-0957`（app/icon/base/site）和 1 处 `chat.css v=20261231-1734`；提交版索引与线上哈希一致；`app.js`、`planner.js`、`models.js`、`sync.js`、`ids.js` 线上哈希与本地一致 |
-| GitHub Actions | `gh run list --limit 8` 与线上发布核对 | 通过 | 当前状态提交 `c1087b5` 的 3 次 test 工作流均 `completed/success`（53233109572、53233108688、53233102909）；动手修复提交由本地门禁验证 49 项 |
-| 线上冒烟 | `web-smoke https://zhangxw374.github.io/travel-tool-notes/?v=round4-live-0957 --browsers=chrome,webkit --views=desktop,mobile` | 通过 | 四个组合均 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
+| 交付门禁 | `node scripts/check-web-project.mjs /Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web --url http://127.0.0.1:8899/ --out /Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-100756-toast --audit --json` | 通过 | 2027-01-02 10:07（Asia/Shanghai），退出码 0；在提交 `88ef758` 的干净工作区上本地服务端口 8899；`scripts`（npm test）49/49 通过；`web-smoke` Chrome/WebKit×桌面/手机四组均 200 且 0 错误；Lighthouse performance=0.91、accessibility=1、best-practices=1、seo=1；报告 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-100756-toast/web-gate.json`（含 `web-smoke/report.json`、四张截图、`web-audit/lighthouse.report.html/.json`） |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 索引含 4 处 `v=20270102-0957`（app/icon/base/site）和 1 处 `chat.css v=20261231-1750`；提交版索引与线上哈希一致；`chat.css` 线上哈希与本地一致且包含 toast 根主题标记；`app.js`、`planner.js`、`models.js`、`sync.js`、`ids.js` 哈希一致 |
+| GitHub Actions | `gh run list --commit 88ef758 --workflow=test.yml` | 通过 | 两次 test 工作流均 `completed/success`（53233818338、53233810243）；先前第四批状态提交 `c1087b5` 的三次也成功 |
+| 线上冒烟 | `web-smoke https://zhangxw374.github.io/travel-tool-notes/?v=toast-live-1750 --browsers=chrome,webkit --views=desktop,mobile` | 通过 | 四个组合均 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
 
@@ -71,7 +71,6 @@
 - 模型：Anthropic/Gemini 只做请求体和模拟响应测试，没有真实付费 Key；Claude 实际 tokenizer 与 8192 上限是否覆盖更长路线未知；Gemini 签名只保留 functionCall part，文本/thinking part 签名未处理。
 - 求解器：新增的日期/时间校验可能让过去能通过但日期非法的模型报错，这是预期收紧。搜索预算只限 DFS 枚举，后续报告生成仍同步；没有取消能力。
 - 真实 GitHub 登录/Token 的 Gist 操作、两个设备同时编辑同一 Trip、真实移动网络限流、真实 iPhone Safari 与软键盘未验证。
-- 工作区并行 toast 样式改动不属于本轮；合并或发布时注意不要误提交/覆盖。
 
 ## 7. 关键决策
 
@@ -104,7 +103,7 @@
 
 ## 9. 相关文档与链接
 
-- 线上预览：https://zhangxw374.github.io/travel-tool-notes/?refresh=19
+- 线上预览：https://zhangxw374.github.io/travel-tool-notes/?refresh=20
 - 仓库：https://github.com/zhangxw374/travel-tool-notes
 - 审查报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-review-2026-12-31.md`
 - GitHub OAuth App：https://github.com/settings/applications/new

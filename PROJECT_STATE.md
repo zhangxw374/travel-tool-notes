@@ -4,8 +4,8 @@
 
 ## 1. 当前任务
 
-- 目标：接手 `travel-tool-notes` 开发。十一批 UX 已完成；用户进一步要求使用其一直打开的真实 Safari 页面（GitHub Pages、已连接 Macaron/deepseek-flash）做全流程实测，并确认改动后其他设备尺寸仍可用、随后提交改动。
-- 当前交付状态：接手基线为 `3ee09a2`。真实 Safari/模型测试、多设备响应式矩阵、Safari 下拉框高度修复和短横屏布局修复已完成；本轮改动提交到本地 `main`，**尚未推送或部署**。当前资源版本 `20270102-1749`。
+- 目标：接手 `travel-tool-notes` 开发。十一批 UX 已完成；用户进一步要求使用其一直打开的真实 Safari 页面（GitHub Pages、已连接 Macaron/deepseek-flash）做全流程实测，确认改动后其他设备尺寸仍可用，并授权提交、推送与部署。
+- 当前交付状态：接手基线为 `3ee09a2`。真实 Safari/模型测试、多设备响应式矩阵、Safari 下拉框高度修复和短横屏布局修复已完成；功能提交 `dbc935f` 已推送 `origin/main` 和 `gh-pages`，GitHub Pages 构建成功，当前资源版本 `20270102-1749` 已上线；本轮后续的状态记录提交也同步推送。工作区当前无未提交改动。
 - 当前批次验收标准与结果：
   1. 每条证据卡片有“编辑”和“删除”入口；无证据时仍只有“添加证据”；AI pending 时删除按钮禁用，处理函数再次拒绝打开。**通过（AI pending 仅代码检查）**。
   2. 点击删除打开确认对话框，说明将删除的证据标题和影响；默认焦点在“取消”，取消、Escape、点击遮罩都关闭且不删除；确认后只移除目标证据，其他证据保持原 ID/顺序，持久化并清除 AI 撤销。**通过**。
@@ -14,15 +14,15 @@
   5. 原生 macOS Safari 专项实测：用原生 Safari 27.2 和真实页面交互覆盖创建/草稿、示例/方案、证据、缺口、路线/时间、导出/打印、模型校验、AI pending 和 390×844 窄屏。**通过**；测试发现 Safari 忽略 `<select>` 的 `min-height`（渲染高度 23px），已修复为桌面 42px、窄屏 46px，并重新通过 96 项测试和四组门禁。
   6. 用户实际 Safari（正常实例、GitHub Pages、已配置模型）实测：通过 CUA 在真实页面创建临时行程，用真实 Macaron/deepseek-flash 完成路线生成、普通问答、工具写证据、刷新持久化和 AI 撤销；最后删除临时行程并恢复空白新对话。**通过**；实测同时发现 DSML 原始工具标记进入正文和一次短暂网络失败（重试成功），详见专项报告。
   7. 多设备保证：检查 22 个视口的五个结果标签、18 个视口的三个关键对话框、24 个视口的新行程表单，无横向溢出；发现 568×320 极矮横屏下输入区底部越界 14px，增加短高度媒体查询后复测多组 280–430px 高横屏全部适配。**通过**（不宣称所有真实设备/字体缩放绝对无问题）。
-  8. 按用户要求提交改动到项目本地 Git；不推送、不部署，提交后工作区应保持干净。**提交由本轮执行，哈希见最终交付记录。**
-- 不在范围：本轮不做 DSML 工具文本的解析/执行、不重写 AI 协议；不做删除撤销/回收站、批量删除、AI onboarding、`.ics`/分享链接；不做 push、Pages 部署或向线上提交真实模型数据。
-- 约束条件：不覆盖前序修复；不引入构建工具或第三方依赖；只在用户当前真实 Safari 的临时测试行程上调用真实模型，不动原有行程；不读取或输出 API Key；用户已授权本地 Git 提交，未授权 push/部署。
+  8. 按用户授权提交、推送并部署到 GitHub Pages。**通过**；功能提交 `dbc935f` 已推送 `origin/main` 与 `origin/gh-pages`，Pages 构建成功，线上资源版本 1749；正常 Safari 刷新后看到新版 UI 且模型配置保留。
+- 不在范围：本轮不做 DSML 工具文本的解析/执行、不重写 AI 协议；不做删除撤销/回收站、批量删除、AI onboarding、`.ics`/分享链接，也不向线上写入测试用的真实模型数据。
+- 约束条件：不覆盖前序修复；不引入构建工具或第三方依赖；只在用户当前真实 Safari 的临时测试行程上调用真实模型，不动原有行程；不读取或输出 API Key；用户已明确授权提交、推送和部署。
 
 ## 2. 项目与基线
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
 - 复审报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md`（末节包含 UX-1～UX-11 的产品体验专查）
-- 接手基线 / 当前分支：`main`、`origin/main`、`gh-pages` 接手时均为 `3ee09a2`；本轮改动提交到本地 `main`，推送/部署未执行
+- 接手基线 / 当前分支：`main`、`origin/main`、`gh-pages` 接手时均为 `3ee09a2`；功能提交 `dbc935f` 已推送到 `origin/main` 与 `origin/gh-pages`，Pages 从 `gh-pages` 根目录部署；随后的状态记录提交同步到同一分支
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 确定性求解器/条件核对器；`assets/sync.js` Web Crypto + GitHub Gist；`relay/server.mjs` 可选 Node.js 中转
 - 入口 / 启动方式：`python3 -m http.server 8899 --bind 127.0.0.1 --protocol HTTP/1.1`，打开 `http://127.0.0.1:8899/`；中转 `PORT=8080 node relay/server.mjs`。README 的本地预览命令绑定回环并使用 HTTP/1.1。
 - 测试命令：`npm test`（Node 22，无第三方依赖，当前 **96 项**，测试文件 16 组）；交付前运行 `node scripts/check-web-project.mjs` 本地门禁
@@ -75,7 +75,7 @@
   - 移动 390×844（注入两条证据）：无横向溢出，编辑/删除/添加按钮均 44px；删除对话框 354×213、无内部横向溢出，取消/确认按钮 44px，默认焦点取消；确认第一条后剩 1 条，焦点到剩余 `mobile-2` 的“编辑”，KPI 同步从 3 项降到 2 项。
   - 浏览器错误级别：0 errors / 0 warnings；无失败网络请求。
   - 前十批保持：示例/导入、方案 A/B、证据新增/编辑、缺口、草稿/提交栏、路线编辑、时间调整、窄屏核对折叠、导出/打印/查看结果。
-- 待办：本轮已按用户授权提交本地 Git，推送/部署尚未授权。下一批 UX 可继续处理 AI onboarding、`.ics`/分享链接、删除撤销/回收站，以及真实模型 DSML 文本或瞬时网络失败的处理策略。
+- 待办：本轮功能提交已按用户授权提交、推送并部署到 GitHub Pages。下一批可继续处理真实模型 DSML 原始工具文本/瞬时请求失败、AI onboarding、`.ics`/分享链接、删除撤销/回收站。
 
 ## 4. 改动范围
 
@@ -99,6 +99,10 @@
 | 新行程表单矩阵 | Chromium，24 个视口 + 修复后 7 个极矮横屏 | 发现并修复 | 修复前 568×320 输入区 bottom 334/320；修复后 280–375px 高横屏全部底边贴合、提交按钮 44px 可见 |
 | 用户真实 Safari | 正常 Safari（GitHub Pages，Macaron/deepseek-flash） | 已实测 | 真实路线生成 4 点/5,800 步/核对通过；只读问答 2.8s；刷新持久化；工具写证据后撤销成功；临时行程已删除 |
 | 真实模型异常 | 同一用户页面 | 已记录未修复 | 59.7s 路线回复正文夹带 DSML 原始工具标记；一次网络类失败 5.4s、等待后重试 6.9s 成功 |
+| 推送 | `git push origin main gh-pages` | 通过 | `origin/main` 与 `origin/gh-pages` 均为 `dbc935f`；`git status` 干净 |
+| Pages 构建 | `gh api repos/zhangxw374/travel-tool-notes/pages/builds/latest` | 通过 | commit `dbc935f`，status `built`，2027-01-02T10:02:51Z |
+| 线上资源 | `curl https://zhangxw374.github.io/travel-tool-notes/` 与 `assets/chat.css?v=20270102-1749` | 通过 | HTTP 200；index 与 `app.js`/`chat.css` 引用 1749；CSS 含 46px select 和 max-height 480/420 规则 |
+| 部署后正常 Safari | 用户正常 Safari 刷新 GitHub Pages | 通过 | 新 UI：标题空、两个可选区默认折叠；模型仍为 Macaron/deepseek-flash；原有两条行程仍在 |
 | 原生 Safari 环境 | macOS 27.2.1、Safari 27.2 / WebKit 605.1.15 | 已实测 | Safari MCP，本地测试窗口；桌面视口约 1024×664 至 1440×848，窄屏 390×844 |
 | Safari 创建/草稿 | Safari 原生页面 | 通过 | 空标题校验；草稿标题/目的地/预算/可选字段刷新后恢复，可选区自动展开；创建后草稿清除；编辑隔离保持 |
 | Safari 示例/方案 | 原生 Safari | 通过 | 示例载入 2 个 Trip/39 行程/7 证据/2 缺口；A/B 切换步数 19,000↔13,300、费用 ¥33.6↔¥43.6，地图/行程同步 |
@@ -124,7 +128,7 @@
 - 响应式矩阵用 Playwright Chromium 22 个结果视口、18 个对话框视口、24 个新表单视口，以及原生 Safari 390×844 和桌面；不能构成对所有真实设备、字体缩放和软键盘动态视口的绝对保证。短横屏（max-height ≤480/≤420）为保住提交区，会隐藏 `.chat-disclaimer` 与 `.chat-inline-submit-note`。
 - 移动端对话框按钮 44px 是通用 `.sheet-actions .web-btn` 规则；Safari 与矩阵只覆盖代表性弹窗。`.web-field select` 通过显式 42px/46px 高度绕过 Safari 忽略 `min-height`，已验证多个下拉框，不保证系统级自定义字体/缩放下外观完全一致。
 - 用户正常 Safari 的临时测试行程已删除并恢复空白新对话，原有两条行程未改；删除可能在本机同步状态里留下该临时随机 ID 的墓碑。先前的自动化 Safari 测试把行程 Markdown 写入过系统剪贴板（已用 `pbpaste` 验证），下载文件移至 `/tmp/ttn-safari-native-qa/`；本地测试 origin 的数据不会影响用户正常 Safari 的 GitHub Pages 存储。
-- 本轮改动按用户授权只提交到本地 `main`；**未推送或部署**，所以远程 GitHub Pages 仍为 `20270102-1247`，线上页面还看不到本轮 1749 的响应式和 UX 修复。
+- 功能提交 `dbc935f` 已按用户授权推送到 `origin/main` 和 `gh-pages`；GitHub Pages 构建成功，线上静态资源已变为 `v=20270102-1749`。正常 Safari 已刷新并确认新版 UI、AI 配置与原有行程保留。
 
 ## 7. 关键决策
 
@@ -144,11 +148,11 @@
 - 决策：证据 `verified` 文案改为“已附来源”，不宣称系统核验；来源 URL 可点击；确认和系统自动项分开显示且可撤销。
 - 决策：缺口由用户通过对话框手动解决/重开；处理说明必填并持久化；只有阻塞缺口状态变化需要重新求解。
 - 决策：新行程草稿只在 creating inline form 读写，独立于 Trip 状态；编辑已有 Trip 绝不读写该草稿；创建成功且持久化后才删除。
-- 决策：用户明确授权本轮提交；只提交到本地 `main`，push/Pages 部署仍需明确授权。
+- 决策：用户明确授权本轮提交和发布；功能提交 `dbc935f` 同时推送 `main` 与 `gh-pages`，让 GitHub Pages 从 `gh-pages` 根目录自动构建。
 
 ## 8. 待确认问题
 
-- 本轮改动已按授权提交到本地 `main`；是否继续授权 push 到 `origin/main`/`gh-pages` 并部署？目前远程 GitHub Pages 仍是 `20270102-1247`，不含本轮 1749 修复。
+- 功能提交 `dbc935f` 已推送到 `origin/main` 和 `origin/gh-pages`，Pages 构建成功并验证线上 1749；是否继续处理下面两个真实模型遗留问题？
 - 真实模型 DSML 原始工具标记（含未执行的 `add_gap`）与一次瞬时请求失败需要如何处理？建议作为单独的模型协议兼容任务：解析/隐藏并补真实模型回归，而不是把这次失败当作已修复。
 - 是否需要为证据删除提供撤销/回收站，或批量删除？当前先完成带确认的单条删除闭环。
 - 下一批 UX 优先级：AI onboarding、`.ics`/分享链接、结果卡被聊天历史压制（UX-11 已部分处理）、真实用户测试？

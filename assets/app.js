@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1833';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1905';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20270102-1833';
+} from './models.js?v=20270102-1905';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,11 +24,11 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20270102-1833';
-import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1833';
-import { currentPlanOf, planIdOf, selectTripPlan } from './plans.js?v=20270102-1833';
-import { findGap, reopenTripGap, resolveTripGap } from './gaps.js?v=20270102-1833';
-import { deleteTripEvidence, findEvidence, saveTripEvidence } from './evidence.js?v=20270102-1833';
+} from './sync.js?v=20270102-1905';
+import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1905';
+import { currentPlanOf, planIdOf, selectTripPlan } from './plans.js?v=20270102-1905';
+import { findGap, reopenTripGap, resolveTripGap } from './gaps.js?v=20270102-1905';
+import { deleteTripEvidence, findEvidence, saveTripEvidence } from './evidence.js?v=20270102-1905';
 import {
   canSkipStagePlace,
   listSkippedPlaces,
@@ -36,10 +36,10 @@ import {
   moveStagePlace,
   restoreStagePlace,
   skipStagePlace,
-} from './route-edit.js?v=20270102-1833';
-import { dayGroupKey, groupStartTime, previewDayStartShift } from './day-time.js?v=20270102-1833';
-import { buildTripMarkdown, buildTripPrintHtml, tripExportFilename } from './trip-export.js?v=20270102-1833';
-import { isBlankTripData, isFreshConversation, visibleSidebarTrips } from './sessions.js?v=20270102-1833';
+} from './route-edit.js?v=20270102-1905';
+import { dayGroupKey, groupStartTime, previewDayStartShift } from './day-time.js?v=20270102-1905';
+import { buildTripMarkdown, buildTripPrintHtml, tripExportFilename } from './trip-export.js?v=20270102-1905';
+import { isBlankTripData, isFreshConversation, visibleSidebarTrips } from './sessions.js?v=20270102-1905';
 import {
   ROUTE_PLAN_INTERNAL_INSTRUCTION,
   ROUTE_PLAN_USER_TEXT,
@@ -48,12 +48,12 @@ import {
   isHiddenChatMessage,
   isLegacyRoutePlanPrompt,
   shouldAutoStartRoutePlan,
-} from './route-plan.js?v=20270102-1833';
+} from './route-plan.js?v=20270102-1905';
 import {
   aiRequestBudget,
   aiTimeoutMessage,
   nextAiTimeout,
-} from './ai-timeout.js?v=20270102-1833';
+} from './ai-timeout.js?v=20270102-1905';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -1708,7 +1708,7 @@ function renderPlans(trip, macau) {
   <div class="tp-empty tp-empty-guide">
     <strong>路线搜索超出工作量上限</strong>
     <p>当前路线模型比较复杂，搜索尚未完成，不能判定没有可行方案。为保证页面响应，本次搜索已停止。请减少同一天的景点或交通备选后重新求解。</p>
-    ${renderPlanStartActions()}
+    <div class="tp-empty-actions"><button type="button" class="web-btn web-btn-primary" data-action="quick-command" data-command="重新求解">重新求解</button></div>
   </div>
 </section>`;
     }
@@ -4144,7 +4144,7 @@ function solveTrip(trip, options = {}) {
     };
   }
   if (!trip.routeModel) {
-    return { ok: false, text: '这趟旅行还没有路线模型。可以在「导入」里粘贴包含 routeModel 的 JSON。' };
+    return { ok: false, text: '这趟旅行还没有路线模型。请先让 AI 根据条件生成路线，然后再重新求解。' };
   }
 
   let result;

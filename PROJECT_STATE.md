@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：核对并处理 2027-01-02 复审报告 `/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md` 中已确认的缺陷。优先 P1（旧 ID 迁移、自动同步跨标签页覆盖、外币缺汇率），随后处理可复现的 P2/P3 正确性回归。
-- 当前交付状态：复审第一批修复已在工作区完成，Node 测试 61/61 通过，两套独立 Chromium 回归也全部通过；待提交、交付门禁和上线验证。本批不包含 UX 报告中的产品级改造。
+- 当前交付状态：复审第一批修复已提交为 `821bcaf`，通过交付门禁并完成线上核对（资源版本 `20270102-1214`）；Node 61/61、两套独立 Chromium 回归、线上冒烟和 Actions 均通过。剩余复审项（P2-12～P2-15、P3 布局/ARIA、UX 专查等）待后续批次，本批不包含 UX 报告中的产品级改造。
 - 本批已修复：
   - P1-1：旧确定性 Trip ID 迁移（加载/导入/云端恢复/同步合并），旧占位换号，撞号的旧 Trip 不再互相覆盖；导入与云端恢复的重复 ID/坏 Trip 走隔离恢复。
   - P1-2：自动同步在应用云端结果前重新读取并合并 `localStorage` 的其他标签页保存；写回时的持久化合并不再在 `applyingCloudSync` 下跳过。
@@ -21,17 +21,17 @@
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
 - 复审报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md`
-- 版本控制 / 分支：Git；进入本批前 `main`、`gh-pages`、`origin` 均为 `30c7797 Record relay deployment gate verification`；本批改动尚未提交。
-- 基准提交 / 当前功能提交：基线 `30c7797`；本批是复审修复第一批，待门禁后提交。
+- 版本控制 / 分支：Git；进入本批前 `main`、`gh-pages`、`origin` 均为 `30c7797 Record relay deployment gate verification`；本批功能提交 `821bcaf` 已同步到 `main` 和 `gh-pages`。
+- 基准提交 / 当前功能提交：基线 `30c7797`；本批复审修复第一批为 `821bcaf Fix legacy ID migration and rereview audit gaps`。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 确定性求解器/条件核对器；`assets/sync.js` Web Crypto + GitHub Gist；`relay/server.mjs` Node.js 22+ 中转。
 - 入口 / 启动方式：`python3 -m http.server 8787 --bind 127.0.0.1`，打开 `http://127.0.0.1:8787/`；中转 `PORT=8080 node relay/server.mjs`。
 - 测试命令：`npm test`（Node 22，无第三方依赖，当前 61 项，10 个测试文件）；`.github/workflows/test.yml` 在 main 推送和拉取请求时运行。交付前运行 `node scripts/check-web-project.mjs` 本地门禁。
-- 当前资源版本：`20270102-1214`（app/base/site/chat/icon 引用及 `sync.js` 内部 `ids.js` 导入均已同步）。线上上一版是 `20270102-1029`，本轮待门禁后发布。
+- 当前资源版本：`20270102-1214`（app/base/site/chat/icon 引用及 `sync.js` 内部 `ids.js` 导入均已同步），已上线；上一版是 `20270102-1029`。
 - 当前已上线背景：上一交付阶段已完成四批审查修复、Gist 分页、真实 Gist/模型验证，并通过 `ssh railway.new` 把公网 relay 更新到含 `guard.mjs` 的版本；本轮没有改 relay。证据汇总见 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-relay-deployment.md`。
 
 ## 3. 当前计划与进度
 
-- 本批已完成（工作区，待门禁与提交）：
+- 本批已完成并通过交付门禁、已上线核对（功能提交 `821bcaf`）：
   - `assets/ids.js`：`migrateLegacyTrip(s)` 以旧 ID + Trip 内容的稳定序列化做 128-bit 内容指纹，生成非日期型的 `trip-legacy-*`/`new-chat-legacy-*` 新 ID；相同快照确定性收敛，不同内容撞旧 ID 时保留两条，重复产生的同指纹再随机换号；旧占位参与迁移，原 `activeTripId` 映射到新 ID。
   - `assets/sync.js`：`mergeWorkspaces` 在按 ID 合并前先迁移两侧旧 ID；内部导入 `./ids.js?v=...` 跟随资源版本。
   - `assets/app.js`：`normalizeState`、`recoverWorkspaceState`、`normalizeWorkspaceSafely` 统一迁移与 salvage；启动检测旧 ID 后持久化新 ID；导入、云端恢复、自动同步远端、外部存储合并全部改走安全入口；自动同步在 fetch 后读取外部存储、应用后写回时再次合并；`applyCloudMergedWorkspace` 使用安全恢复。
@@ -42,7 +42,7 @@
 - 独立 Chromium 回归：
   - 主套件 29 PASS：旧 ID/占位迁移、重复导入 salvage、恢复备份配额保护、口令草稿不落盘、朗读焦点。
   - P1-2 套件 11 PASS：真实页面自动同步流程中，Gist GET 延迟期间修改 localStorage（模拟另一标签保存），释放后最终 localStorage 和上传密文同时保留 B 标题/消息与云端新增 Trip。
-- 进行中：运行交付门禁、完成本批提交和线上发布。
+- 进行中：无。本批已提交、发布并核对线上；剩余复审项保留在下方供后续轮次。
 - 仍待后续轮次处理（本批未修改）：
   - P2-12：Anthropic 固定 8192 对旧低上限模型不兼容；提供可调 `maxTokens`/兼容策略。
   - P2-13：Gemini 只保存 functionCall part 的 thoughtSignature，文本/thinking part 签名未保全。
@@ -53,13 +53,13 @@
   - UX 专查 UX-1～UX-11（无 Key 入门、方案切换、结果可编辑、可信度标签、表单负担、术语、触控目标、导出等）尚未实施，属于产品级改造。
   - 旧版墓碑按旧确定性 ID 删除迁移后的 Trip 的边界未覆盖；多标签 storage 写仍非原子。
   - 上一阶段遗留：人工确认清除的独立回归、真实 iPhone 输入缩放、free VM 认领/计费状态确认。
-- 下一步（1–3 个具体动作）：门禁通过后提交并上线本批；下一轮先处理 relay 自建 Origin/受信代理、模型输出预算/Gemini 签名与剩余 P3 布局/ARIA；UX 项按产品优先级另行确认。
+- 下一步（1–3 个具体动作）：下一轮先处理 relay 自建 Origin/受信代理、模型输出预算/Gemini 签名与剩余 P3 布局/ARIA；UX 项按产品优先级另行确认。
 
 ## 4. 改动范围
 
 - 修改文件（本批）：`assets/ids.js`、`assets/sync.js`、`assets/app.js`、`assets/planner.js`、`index.html`、`tests/ids.test.mjs`、`tests/sync.test.mjs`、`README.md`、`PROJECT_STATE.md`。
 - 新增文件（本批）：`tests/rereview-planner.test.mjs`；证据附件 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-batch1.md`。
-- 未提交 / 未合并内容：上述本批改动（资源版本 `20270102-1214`）尚未提交，待交付门禁；线上仍为 `30c7797` / 资源 `20270102-1029`。
+- 未提交 / 未合并内容：本批功能、测试、README 和资源版本 `20270102-1214` 已提交为 `821bcaf` 并同步到 `main`/`gh-pages`；本次门禁与线上核对记录写入本状态文件并随状态提交发布。
 - 外部部署目录：`projects/travel-planner-relay` 未在本批修改，仍与已部署的 `relay/server.mjs`、`guard.mjs` 一致（已上线 public health 不含 upstream）。
 - 本轮未改动：`assets/models.js`、`relay/server.mjs`、`relay/guard.mjs`、真实 Gist/模型测试脚本（临时脚本已清理；真实 Gist 历史证据见状态文件与报告）。
 
@@ -70,11 +70,13 @@
 | 自动测试 | `npm test` | 通过 | 61 项全通过，10 个测试文件，约 1.37 秒；含新增旧 ID 内容迁移、同步碰撞合并、外币缺汇率、预算残余、必去、天数、时间、人数、空值等测试 |
 | 旧 ID 迁移纯函数 | `node --test tests/ids.test.mjs tests/sync.test.mjs` | 通过 | 旧 `trip-20261231`/`new-chat-2026-12-31` 迁移为非日期 ID；同内容同号、不同内容不同号；相同快照合并为 1、不同标题撞号保留 2；重复同指纹有唯一号 |
 | 规划器审计反例 | `node --test tests/rereview-planner.test.mjs` | 通过 | 泰铢/港幣/台幣/SGD/迪拉姆/新西兰元预算 unverified；mustSee `A B`/`A/B`/`A|B`/`A和B` 在只安排 A 时 unverified，安排两者 pass；缺 day2/多 day3 fail；不可解析时间 unverified；USD 缺汇率费用 null、预算 unverified、`complete=false`；3 人方案 total 900；null/空串人均回退团队总价 |
-| Chromium 交互回归 | 独立脚本 `/private/tmp/ttn-rereview-browser.mjs`（本地 8899） | 通过 | 29 PASS，0 FAIL：旧 ID/占位迁移、重复导入、恢复配额保护、口令草稿、朗读焦点；各场景页面/控制台 0 错误 |
-| P1-2 自动同步竞态 | 独立脚本 `/private/tmp/ttn-p1-2-browser.mjs`（真实页面 + 延迟 mock Gist + 外部 localStorage 写） | 通过 | 11 PASS：最终 localStorage 含 B 标题/消息与 `remote-new`；上传 PATCH 的密文解密后也同时包含三者；0 页面错误 |
+| Chromium 交互回归 | 独立脚本 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-browser.mjs`（本地 8899） | 通过 | 29 PASS，0 FAIL：旧 ID/占位迁移、重复导入、恢复配额保护、口令草稿、朗读焦点；各场景页面/控制台 0 错误 |
+| P1-2 自动同步竞态 | 独立脚本 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-p1-2-browser.mjs`（真实页面 + 延迟 mock Gist + 外部 localStorage 写） | 通过 | 11 PASS：最终 localStorage 含 B 标题/消息与 `remote-new`；上传 PATCH 的密文解密后也同时包含三者；0 页面错误 |
 | 既有行为回归 | `npm test` 现有 IDs/合并/模型/中转/搜索预算/planner 测试 | 通过 | 原 50 项在扩展后全部仍通过（总 61） |
-| 交付门禁 | 待本批提交后运行 `check-web-project`（含 `--audit`） | 未运行 | 待提交后写入路径与结果 |
-| 线上资源/Grid Actions/冒烟 | 本批提交后核对 | 未验证 | 待门禁、提交、推送后检查 `v=20270102-1214`、Actions 与线上冒烟 |
+| 交付门禁 | `node scripts/check-web-project.mjs /Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web --url http://127.0.0.1:8899/ --out /Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-121804-rereview --audit --json` | 通过 | 2027-01-02 12:18（Asia/Shanghai），退出码 0；在提交 `821bcaf` 的干净工作区上本地端口 8899 运行；`scripts` 61/61；web-smoke Chrome/WebKit×桌面/手机四组均 200 且 0 console/page/请求/HTTP/axe 严重或关键问题；Lighthouse performance=0.83、accessibility=1、best-practices=1、seo=1；报告 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-121804-rereview/web-gate.json` |
+| 线上资源 | GitHub Pages 拉取与 SHA-256 对比 | 通过 | 索引 5 处 `v=20270102-1214`；提交索引与线上索引哈希均 `22e5bca550d48504e89d358f91411314682404e16cd3a94896c78f32ea08fadb`；`app.js`、`planner.js`、`sync.js`、`ids.js`、`models.js` 线上哈希与本地一致；线上 app/sync 含 `migrateLegacyTrips`，planner/app 含外币汇率空值处理 |
+| GitHub Actions | `gh run list --commit 821bcaf --workflow=test.yml` | 通过 | 两次 push 工作流均 completed/success（53247257043、53247250358） |
+| 线上冒烟 | `web-smoke https://zhangxw374.github.io/travel-tool-notes/?v=rereview-1214 --browsers=chrome,webkit --views=desktop,mobile` | 通过 | 四个组合均 HTTP 200，0 控制台错误、0 页面异常、0 失败请求、0 HTTP 错误、0 axe serious/critical |
 | 公网 relay | 上一批已通过 `ssh railway.new` 更新 | 通过（历史） | `/health` 200 且不含 `upstream`；`/api/weather` 200；未鉴权 `/v1/models` 本地 401；VM 出口 IP 也返回 200；证据见以下附件 |
 
 状态只用：`通过` / `失败` / `未运行` / `未验证` / `阻塞`。
@@ -121,9 +123,10 @@
 
 ## 9. 相关文档与链接
 
-- 当前线上预览（上一版仍 `20270102-1029`）：https://zhangxw374.github.io/travel-tool-notes/?refresh=21
+- 当前线上预览：https://zhangxw374.github.io/travel-tool-notes/?refresh=22
 - 复审报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md`
 - 本批验证汇总：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-batch1.md`
+- 本批交付门禁报告：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-121804-rereview/web-gate.json`
 - 上一批 relay 部署证据：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-relay-deployment.md`
 - 上一版交付门禁：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-110634-relaydocs/web-gate.json`
 - 公网中转健康检查：https://preview-1723e70eb5eef967.up.railway.app/health

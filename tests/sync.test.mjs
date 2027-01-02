@@ -11,6 +11,7 @@ import {
   listSyncGists,
   mergeWorkspaces,
 } from '../assets/sync.js';
+import { isLegacyTripId } from '../assets/ids.js';
 
 const trip = (id, title, updatedAt, extra = {}) => ({
   id,
@@ -172,4 +173,25 @@ test('sync Gist listing follows pages until a short page and de-duplicates entri
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('legacy colliding trip ids remain distinct after merge', () => {
+  const local = trip('trip-20261231', '成都周末', '2027-01-01T10:00:00.000Z');
+  const remote = trip('trip-20261231', '丽江假期', '2027-01-01T10:01:00.000Z');
+  const merged = mergeWorkspaces(
+    { schemaVersion: 1, activeTripId: local.id, trips: [local], deletedTrips: [] },
+    { schemaVersion: 1, activeTripId: remote.id, trips: [remote], deletedTrips: [] },
+  );
+  assert.equal(merged.trips.length, 2);
+  assert.deepEqual(merged.trips.map((item) => item.title).sort(), ['丽江假期', '成都周末']);
+  assert.equal(merged.trips.some((item) => isLegacyTripId(item.id)), false);
+});
+
+test('identical legacy snapshots converge to one migrated trip', () => {
+  const local = trip('trip-20261231', '同一行程', '2027-01-01T10:00:00.000Z');
+  const state = { schemaVersion: 1, activeTripId: local.id, trips: [local], deletedTrips: [] };
+  const merged = mergeWorkspaces(state, state);
+  assert.equal(merged.trips.length, 1);
+  assert.equal(isLegacyTripId(merged.trips[0].id), false);
+  assert.equal(merged.activeTripId, merged.trips[0].id);
 });

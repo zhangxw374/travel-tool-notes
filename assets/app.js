@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1029';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1214';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20270102-1029';
+} from './models.js?v=20270102-1214';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,8 +24,8 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20270102-1029';
-import { createTripId } from './ids.js?v=20270102-1029';
+} from './sync.js?v=20270102-1214';
+import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1214';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -187,6 +187,7 @@ let modelDialogTask = null;
 let aiUndo = null;
 let recoveryPayload = null;
 let recoverySummary = '';
+let originalStorageProtected = false;
 let lastStoredState = null;
 let syncConfig = null;
 let verifiedSyncPassphrase = '';
@@ -652,7 +653,7 @@ function withoutFreshConversations(state, { allowEmpty = false } = {}) {
 function mergeWithExternalWorkspace(storedRaw) {
   let external;
   try {
-    external = normalizeState(JSON.parse(storedRaw));
+    external = normalizeWorkspaceSafely(JSON.parse(storedRaw), { allowEmpty: true }).state;
   } catch {
     return false;
   }
@@ -874,14 +875,18 @@ function normalizeState(raw, { allowEmpty = false } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.trips) || (!allowEmpty && raw.trips.length === 0)) {
     throw new Error('导入文件里没有可用的 trips。');
   }
-  const trips = raw.trips.map(normalizeTrip);
+  const migrated = migrateLegacyTrips(
+    raw.trips.map(normalizeTrip),
+    typeof raw.activeTripId === 'string' ? raw.activeTripId : '',
+  );
+  const trips = migrated.trips;
   const ids = new Set();
   for (const trip of trips) {
     if (ids.has(trip.id)) throw new Error(`存在重复的行程 id：${trip.id}`);
     ids.add(trip.id);
   }
-  const activeTripId = typeof raw.activeTripId === 'string' && ids.has(raw.activeTripId)
-    ? raw.activeTripId
+  const activeTripId = typeof migrated.activeTripId === 'string' && ids.has(migrated.activeTripId)
+    ? migrated.activeTripId
     : (trips[0]?.id || '');
   const deletedTrips = [];
   if (Array.isArray(raw.deletedTrips)) {
@@ -899,22 +904,24 @@ function normalizeState(raw, { allowEmpty = false } = {}) {
   return { schemaVersion: 1, activeTripId, trips, deletedTrips };
 }
 
-function recoverWorkspaceState(raw) {
+function recoverWorkspaceState(raw, { allowEmpty = false } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.trips)) {
     return { state: null, invalidTrips: 0, duplicateIds: [] };
   }
   const trips = [];
-  const ids = new Set();
-  const duplicateIds = [];
   let invalidTrips = 0;
+  const candidates = [];
   for (const item of raw.trips) {
-    let trip;
     try {
-      trip = normalizeTrip(item);
+      candidates.push(normalizeTrip(item));
     } catch {
       invalidTrips += 1;
-      continue;
     }
+  }
+  const migrated = migrateLegacyTrips(candidates, typeof raw.activeTripId === 'string' ? raw.activeTripId : '');
+  const ids = new Set();
+  const duplicateIds = [];
+  for (let trip of migrated.trips) {
     if (ids.has(trip.id)) {
       const oldId = trip.id;
       let id = createTripId(trip.placeholder === true ? 'new-chat' : 'trip');
@@ -925,7 +932,7 @@ function recoverWorkspaceState(raw) {
     ids.add(trip.id);
     trips.push(trip);
   }
-  if (!trips.length) return { state: null, invalidTrips, duplicateIds };
+  if (!trips.length && !allowEmpty) return { state: null, invalidTrips, duplicateIds };
   const deletedTrips = [];
   if (Array.isArray(raw.deletedTrips)) {
     const seenDeleted = new Set();
@@ -939,9 +946,9 @@ function recoverWorkspaceState(raw) {
       deletedTrips.push({ id: item.id, deletedAt });
     }
   }
-  const activeTripId = typeof raw.activeTripId === 'string' && ids.has(raw.activeTripId)
-    ? raw.activeTripId
-    : trips[0].id;
+  const activeTripId = typeof migrated.activeTripId === 'string' && ids.has(migrated.activeTripId)
+    ? migrated.activeTripId
+    : (trips[0]?.id || '');
   return {
     state: { schemaVersion: 1, activeTripId, trips, deletedTrips },
     invalidTrips,
@@ -949,13 +956,35 @@ function recoverWorkspaceState(raw) {
   };
 }
 
+function normalizeWorkspaceSafely(raw, { allowEmpty = false } = {}) {
+  try {
+    return { state: normalizeState(raw, { allowEmpty }), invalidTrips: 0, duplicateIds: [] };
+  } catch (error) {
+    const recovered = recoverWorkspaceState(raw, { allowEmpty });
+    if (!recovered.state) throw error;
+    return recovered;
+  }
+}
+
+function recoverySummaryText({ invalidTrips = 0, duplicateIds = [] } = {}) {
+  const parts = [];
+  if (duplicateIds.length) parts.push(`修复 ${duplicateIds.length} 个重复编号`);
+  if (invalidTrips) parts.push(`跳过 ${invalidTrips} 趟无法读取的行程`);
+  return parts.length ? `（${parts.join('，')}）` : '';
+}
+
 function keepRecoveryBackup(raw, summary) {
   recoveryPayload = raw;
   recoverySummary = summary;
   try {
     window.localStorage.setItem(RECOVERY_KEY, raw);
+    originalStorageProtected = false;
   } catch {
-    /* The in-memory payload is still available for download this session. */
+    // Keeping a second copy failed (usually quota). The original state is
+    // still the only durable copy in STORAGE_KEY, so protect it until the
+    // user has downloaded this in-memory original.
+    originalStorageProtected = true;
+    recoverySummary = `${summary} 原始备份未能额外写入本机存储；请先下载原始备份，下载前不会覆盖旧的存储数据。`;
   }
 }
 
@@ -973,9 +1002,18 @@ function downloadRecoveryBackup() {
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast(`已下载原始数据备份：${filename}`);
+  if (originalStorageProtected) {
+    originalStorageProtected = false;
+    const saved = persistState();
+    if (!saved) showToast('原始备份已下载，但清理后的行程仍无法写入本机存储；当前仅在本次会话保留。', 'error');
+  }
 }
 
 function dismissRecoveryBackup() {
+  if (originalStorageProtected) {
+    showToast('请先下载原始数据备份，再关闭此提示。', 'error');
+    return;
+  }
   recoveryPayload = null;
   recoverySummary = '';
   try {
@@ -1008,10 +1046,11 @@ function touchTrip(trip) {
 }
 
 function persistState() {
+  if (originalStorageProtected) return false;
   if (!storageOK) return false;
   try {
     const storedRaw = window.localStorage.getItem(STORAGE_KEY);
-    if (storedRaw && storedRaw !== lastStoredState && !applyingCloudSync) {
+    if (storedRaw && storedRaw !== lastStoredState) {
       mergeWithExternalWorkspace(storedRaw);
     }
     const serialized = JSON.stringify(workspace);
@@ -1027,6 +1066,22 @@ function persistState() {
       showToast('本机保存失败：浏览器存储空间不足或被禁用。此次及后续改动只保留在当前页面，请先导出备份。', 'error');
     }
     return false;
+  }
+}
+
+function readExternalWorkspaceSnapshot() {
+  if (!storageOK) return null;
+  let storedRaw = null;
+  try {
+    storedRaw = window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+  if (!storedRaw || storedRaw === lastStoredState) return null;
+  try {
+    return normalizeWorkspaceSafely(JSON.parse(storedRaw), { allowEmpty: true }).state;
+  } catch {
+    return null;
   }
 }
 
@@ -1235,6 +1290,14 @@ function toggleVoiceInput() {
   }
 }
 
+function refreshSpeechButtons() {
+  for (const button of app.querySelectorAll('[data-action="speak-message"]')) {
+    const speaking = Boolean(speakingMessageId) && button.dataset.messageId === speakingMessageId;
+    button.textContent = speaking ? '停止朗读' : '朗读';
+    button.setAttribute('aria-pressed', String(speaking));
+  }
+}
+
 function speakMessage(messageId) {
   const trip = currentTrip();
   const message = trip?.chat?.find((item) => item.id === messageId);
@@ -1246,7 +1309,7 @@ function speakMessage(messageId) {
   if (speakingMessageId === messageId) {
     speakingMessageId = null;
     window.speechSynthesis.cancel();
-    render('preserve');
+    refreshSpeechButtons();
     return;
   }
   window.speechSynthesis.cancel();
@@ -1254,11 +1317,11 @@ function speakMessage(messageId) {
   utterance.lang = 'zh-CN';
   utterance.rate = 1;
   speakingMessageId = messageId;
-  render('preserve');
+  refreshSpeechButtons();
   const finish = () => {
     if (speakingMessageId !== messageId) return;
     speakingMessageId = null;
-    if (selectedTripId === trip.id) render('preserve');
+    refreshSpeechButtons();
   };
   utterance.onend = () => {
     finish();
@@ -1270,7 +1333,7 @@ function speakMessage(messageId) {
     window.speechSynthesis.speak(utterance);
   } catch {
     speakingMessageId = null;
-    render('preserve');
+    refreshSpeechButtons();
     showToast('朗读启动失败。', 'error');
   }
 }
@@ -1530,6 +1593,15 @@ function renderPlans(trip, macau) {
 </section>`;
 }
 
+function finitePlanAmount(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim()) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+  return null;
+}
+
 function renderPlanCard(plan, macau, auditCurrent = false, planAudit = null) {
   const recommended = Boolean(plan.recommended);
   const stamp = recommended
@@ -1542,10 +1614,14 @@ function renderPlanCard(plan, macau, auditCurrent = false, planAudit = null) {
   const extraBits = [];
   if (plan.localTransport || plan.tickets) {
     extraBits.push(`当地交通 ${esc(plan.localTransport || '—')} · 门票 ${esc(plan.tickets || '—')}`);
-    if (plan.costCnyGroup !== undefined && plan.costCnyGroup !== null) {
-      extraBits.push(`团队总计 ¥${esc(plan.costCnyGroup)}`);
+    const groupCost = finitePlanAmount(plan.costCnyGroup);
+    if (groupCost !== null) {
+      const people = Number.isInteger(plan.travelers) && plan.travelers > 0 ? `（${plan.travelers} 人）` : '';
+      extraBits.push(`团队总计${people} ¥${esc(groupCost)}`);
     }
+    if (plan.costCnyPerPerson === null) extraBits.push('费用缺少外币汇率，未计入预算核对');
   }
+  const perPersonCost = finitePlanAmount(plan.costCnyPerPerson);
   const extra = extraBits.length ? `<p class="tp-plan-extra">${extraBits.join(' · ')}</p>` : '';
   const tradeoffs = Array.isArray(plan.tradeoffs) && plan.tradeoffs.length
     ? `<p class="tp-plan-extra">取舍：${esc(plan.tradeoffs.join('；'))}</p>`
@@ -1569,7 +1645,7 @@ function renderPlanCard(plan, macau, auditCurrent = false, planAudit = null) {
   <div class="tp-plan-metrics">
     <div class="tp-metric"><span>覆盖</span><strong>${plan.points === undefined || plan.points === null ? '—' : `${esc(plan.points)} 个点`}</strong></div>
     <div class="tp-metric"><span>步数</span><strong>${stepMetric}</strong></div>
-    <div class="tp-metric"><span>往返城际</span><strong>¥${esc(plan.costCnyPerPerson ?? '—')}/人</strong></div>
+    <div class="tp-metric"><span>人均合计</span><strong>${perPersonCost === null ? '待补汇率' : `¥${esc(perPersonCost)}/人`}</strong></div>
   </div>
   ${summary}
   ${extra}
@@ -1926,8 +2002,9 @@ function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) {
   const stepValue = recommended?.steps !== undefined && recommended?.steps !== null
     ? `约 ${esc(formatSteps(recommended.steps))} 步`
     : '—';
-  const costValue = recommended?.costCnyPerPerson !== undefined && recommended?.costCnyPerPerson !== null
-    ? `¥${esc(recommended.costCnyPerPerson)}`
+  const recommendedCost = finitePlanAmount(recommended?.costCnyPerPerson);
+  const costValue = recommendedCost !== null
+    ? `¥${esc(recommendedCost)}`
     : '—';
   const gapNote = blockingGaps > 0 ? '有阻塞项待处理' : openGaps > 0 ? '均为非阻塞缺口' : '没有未决缺口';
   const tabButtons = TABS.map((tab) => `
@@ -1948,9 +2025,9 @@ function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) {
       <div class="tp-kpi-note">首选方案</div>
     </div>
     <div class="tp-kpi">
-      <div class="tp-kpi-label">往返城际</div>
+      <div class="tp-kpi-label">人均合计</div>
       <div class="tp-kpi-value">${costValue}</div>
-      <div class="tp-kpi-note">每人；不含餐饮、门票</div>
+      <div class="tp-kpi-note">每人；含城际、门票与当地交通，不含餐饮</div>
     </div>
     <div class="tp-kpi">
       <div class="tp-kpi-label">待核实</div>
@@ -2823,19 +2900,29 @@ async function executeAiTool(name, args, entry) {
           if (index < 0) result = fail('当前行程已经不存在。');
           else {
             workspace.trips[index] = draft;
-            persistState();
-            const audit = currentPlanningAudit(draft);
-            const completed = !needsSolve && Boolean(audit?.complete);
-            result = {
-              ok: true,
-              mutated: true,
-              message: `已更新：${changed.join('、')}。${needsSolve ? '行程日期、目的地或规划条件已变更，请按需更新路线模型并调用 run_solver 重新求解。' : ''}`,
-              needsSolve,
-              completed,
-              needsRevision: !completed,
-              planningAudit: audit,
-              planningAuditStale: Boolean(draft.planning && !audit),
-            };
+            const saved = persistState();
+            if (!saved) {
+              const revertIndex = workspace.trips.findIndex((item) => item.id === trip.id);
+              if (revertIndex >= 0) workspace.trips[revertIndex] = trip;
+              result = {
+                ...fail('更新失败：当前浏览器无法写入本地存储，行程保持原样。请先导出备份或释放存储空间后重试。'),
+                saved: false,
+              };
+            } else {
+              const audit = currentPlanningAudit(draft);
+              const completed = !needsSolve && Boolean(audit?.complete);
+              result = {
+                ok: true,
+                mutated: true,
+                saved: true,
+                message: `已更新：${changed.join('、')}。${needsSolve ? '行程日期、目的地或规划条件已变更，请按需更新路线模型并调用 run_solver 重新求解。' : ''}`,
+                needsSolve,
+                completed,
+                needsRevision: !completed,
+                planningAudit: audit,
+                planningAuditStale: Boolean(draft.planning && !audit),
+              };
+            }
           }
         }
       }
@@ -3615,7 +3702,14 @@ function solveTrip(trip) {
   let result;
   try {
     validateRouteForTrip(trip);
-    result = solveModel(trip.routeModel, { date: trip.date });
+    const travelerCount = ['adults', 'children', 'elderly'].reduce((sum, key) => {
+      const value = Number(trip.planning?.[key]);
+      return sum + (Number.isFinite(value) && value > 0 ? value : 0);
+    }, 0);
+    result = solveModel(trip.routeModel, {
+      date: trip.date,
+      ...(travelerCount > 0 ? { travelers: travelerCount } : {}),
+    });
   } catch (error) {
     return { ok: false, text: `路线模型无法求解：${String(error?.message || error)}` };
   }
@@ -3809,6 +3903,10 @@ function openImportDialog() {
 function openRenameTripDialog(tripId) {
   const trip = workspace?.trips?.find((item) => item.id === tripId);
   if (!trip) return;
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再重命名。', 'error');
+    return;
+  }
   renameTripId = trip.id;
   renameTripError.textContent = '';
   renameTripInput.value = trip.title;
@@ -3831,6 +3929,10 @@ function handleRenameTripSubmit(event) {
   const trip = workspace?.trips?.find((item) => item.id === renameTripId);
   if (!trip) {
     renameTripDialog.close();
+    return;
+  }
+  if (pendingAi.has(trip.id)) {
+    renameTripError.textContent = 'AI 正在生成回复，请先停止或等待完成后再重命名。';
     return;
   }
   trip.title = title;
@@ -4168,7 +4270,7 @@ async function handleNewTripSubmit(event) {
   }
 }
 
-function mergeImportedState(incoming) {
+function mergeImportedState(incoming, recoveryNote = '') {
   abortAllAiRequests();
   clearAiUndo();
   let added = 0;
@@ -4199,7 +4301,7 @@ function mergeImportedState(incoming) {
   const saved = persistState();
   render('top');
   app.querySelector('#composer-input')?.focus();
-  showToast(`已导入 ${count} 趟行程（新增 ${added}，更新 ${updated}）。`, saved ? 'info' : 'error');
+  showToast(`已导入 ${count} 趟行程（新增 ${added}，更新 ${updated}）${recoveryNote}。`, saved ? 'info' : 'error');
 }
 
 function applyRouteModelToCurrent(rawModel) {
@@ -4236,19 +4338,25 @@ function handleImportSubmit(event) {
     return;
   }
   try {
+    let incoming = null;
+    let recoveryNote = '';
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Array.isArray(parsed.trips)) {
-      mergeImportedState(normalizeState(parsed));
+      const normalized = normalizeWorkspaceSafely(parsed);
+      incoming = normalized.state;
+      recoveryNote = recoverySummaryText(normalized);
     } else if (Array.isArray(parsed)) {
-      const incoming = normalizeState({ trips: parsed, activeTripId: parsed[0]?.id });
-      mergeImportedState(incoming);
+      const normalized = normalizeWorkspaceSafely({ trips: parsed, activeTripId: parsed[0]?.id });
+      incoming = normalized.state;
+      recoveryNote = recoverySummaryText(normalized);
     } else if (parsed && typeof parsed === 'object' && parsed.id && parsed.title && parsed.date) {
       const trip = normalizeTrip(parsed);
-      mergeImportedState(normalizeState({ trips: [trip], activeTripId: trip.id }));
+      incoming = normalizeState({ trips: [trip], activeTripId: trip.id });
     } else if (parsed && typeof parsed === 'object' && parsed.places && parsed.stages && parsed.variants) {
       applyRouteModelToCurrent(parsed);
     } else {
       throw new Error('无法识别这份 JSON。需要完整导出文件（含 trips）、单趟 Trip，或一个 routeModel。');
     }
+    if (incoming) mergeImportedState(incoming, recoveryNote);
   } catch (error) {
     importError.textContent = String(error?.message || error);
   }
@@ -4525,11 +4633,11 @@ function persistSyncConfig(config) {
 function persistSyncConfigSafely(config, { verified = false } = {}) {
   const normalized = normalizeSyncConfig(config);
   if (verified) verifiedSyncPassphrase = normalized.passphrase;
-  syncConfig = normalized;
-  persistSyncConfig(normalizeSyncConfig({
-    ...normalized,
-    passphrase: verified ? normalized.passphrase : (verifiedSyncPassphrase || normalized.passphrase),
-  }));
+  // A passphrase the user typed but has not used to decrypt or upload is only
+  // a form draft. It must not enter runtime auto-sync or local storage yet.
+  const passphrase = verified ? normalized.passphrase : (verifiedSyncPassphrase || '');
+  syncConfig = normalizeSyncConfig({ ...normalized, passphrase });
+  persistSyncConfig(normalizeSyncConfig({ ...normalized, passphrase }));
 }
 
 function setSyncBusy(busy, kind = '') {
@@ -4885,7 +4993,8 @@ async function handleSyncPull() {
     }
     const { gist, envelope } = await fetchSyncGist(draft, gistId, { signal: task.signal });
     const cloudWorkspace = await decryptWorkspace(envelope, draft.passphrase);
-    const normalized = normalizeState(cloudWorkspace, { allowEmpty: true });
+    const recovered = normalizeWorkspaceSafely(cloudWorkspace, { allowEmpty: true });
+    const normalized = recovered.state;
     const syncable = withoutFreshConversations(normalized);
     if (!syncable) {
       setSyncStatus('云端备份里没有可恢复的正式行程（只有空白对话或删除记录）。', 'error');
@@ -4893,7 +5002,7 @@ async function handleSyncPull() {
     }
     pendingCloudWorkspace = syncable;
     persistSyncConfigSafely({ ...draft, gistId: gist.id }, { verified: true });
-    syncConfirmText.textContent = `云端备份已解密：${syncable.trips.length} 趟行程，更新于 ${formatDateTime(gist.updated_at)}。恢复会覆盖当前本机的全部行程和对话，确定继续吗？`;
+    syncConfirmText.textContent = `云端备份已解密：${syncable.trips.length} 趟行程，更新于 ${formatDateTime(gist.updated_at)}${recoverySummaryText(recovered)}。恢复会覆盖当前本机的全部行程和对话，确定继续吗？`;
     syncConfirm.hidden = false;
     setSyncStatus('云端备份已就绪，请在下方确认是否覆盖本机。', 'info');
   } catch (error) {
@@ -4944,10 +5053,11 @@ function scheduleCloudAutoSync(delayMs = 3500) {
   window.clearTimeout(syncAutoTimer);
   syncAutoTimer = null;
   if (!syncConfig?.autoSync || !syncConfig.token || !syncConfig.passphrase || !syncConfig.gistId) return;
+  const delay = autoSyncRetryDelay > 0 ? Math.max(delayMs, autoSyncRetryDelay) : delayMs;
   syncAutoTimer = window.setTimeout(() => {
     syncAutoTimer = null;
     void runCloudAutoSync();
-  }, Math.max(250, delayMs));
+  }, Math.max(250, delay));
 }
 
 function handleSyncSettingChange() {
@@ -4980,7 +5090,7 @@ function shouldDeferMergedApply() {
 }
 
 function applyCloudMergedWorkspace(merged, preservedFresh = null, freshWasActive = false) {
-  const normalized = normalizeState(merged, { allowEmpty: true });
+  const normalized = normalizeWorkspaceSafely(merged, { allowEmpty: true }).state;
   workspace = normalized;
   if (!workspace.trips.some((trip) => trip.id === selectedTripId)) {
     selectedTripId = workspace.activeTripId;
@@ -5047,17 +5157,24 @@ async function runCloudAutoSync() {
       scheduleCloudAutoSync(1500);
       return;
     }
-    const remoteRaw = normalizeState(await decryptWorkspace(envelope, config.passphrase), { allowEmpty: true });
+    const remoteRecovered = normalizeWorkspaceSafely(
+      await decryptWorkspace(envelope, config.passphrase),
+      { allowEmpty: true },
+    );
+    const remoteRaw = remoteRecovered.state;
     if (verifiedSyncPassphrase !== config.passphrase) {
       verifiedSyncPassphrase = config.passphrase;
       persistSyncConfig(normalizeSyncConfig({ ...(syncConfig || config), passphrase: verifiedSyncPassphrase }));
     }
     const remote = withoutFreshConversations(remoteRaw, { allowEmpty: true });
-    const localBefore = withoutFreshConversations(workspace, { allowEmpty: true });
+    const currentLocal = withoutFreshConversations(workspace, { allowEmpty: true });
+    const external = readExternalWorkspaceSnapshot();
+    const externalBase = external ? withoutFreshConversations(external, { allowEmpty: true }) : null;
+    const localBefore = externalBase ? mergeWorkspaces(currentLocal, externalBase) : currentLocal;
     const preservedFresh = workspace.trips.find(isFreshConversation) || null;
     const freshWasActive = Boolean(preservedFresh && selectedTripId === preservedFresh.id);
     const merged = mergeWorkspaces(localBefore, remote);
-    const localString = JSON.stringify(localBefore);
+    const localString = JSON.stringify(currentLocal);
     const remoteString = JSON.stringify(remote);
     const mergedString = JSON.stringify(merged);
     if (mergedString !== localString) {
@@ -5067,7 +5184,8 @@ async function runCloudAutoSync() {
         return;
       }
       applyCloudMergedWorkspace(merged, preservedFresh, freshWasActive);
-      showToast('已从云端合并最新行程。');
+      const recoveryNote = recoverySummaryText(remoteRecovered);
+      showToast(`${externalBase ? '已合并云端和其他标签页的最新行程' : '已从云端合并最新行程'}${recoveryNote}。`);
     }
     const mergedAfter = withoutFreshConversations(workspace, { allowEmpty: true });
     if (mergedAfter && JSON.stringify(mergedAfter) !== remoteString) {
@@ -5496,6 +5614,7 @@ async function init() {
   let aiRestoreError = null;
   let loadedSavedWorkspace = false;
   let recoveryDetected = false;
+  let legacyIdsMigrated = false;
   if (storageOK) {
     let saved = null;
     try {
@@ -5513,6 +5632,8 @@ async function init() {
         restoreError = error;
       }
       if (parsed) {
+        const hadLegacyIds = Array.isArray(parsed.trips) && parsed.trips.some((item) => isLegacyTripId(item?.id));
+        if (hadLegacyIds) legacyIdsMigrated = true;
         try {
           workspace = normalizeState(parsed);
           selectedTripId = workspace.activeTripId;
@@ -5576,7 +5697,7 @@ async function init() {
     }
   }
   ensureFreshConversation();
-  if (recoveryDetected) persistState();
+  if (recoveryDetected || legacyIdsMigrated) persistState();
 
   if (storageOK && loadedSavedWorkspace) {
     try {
@@ -5608,6 +5729,7 @@ async function init() {
   const startupWarnings = [];
   if (restoreError) startupWarnings.push(`浏览器里的旧行程无法读取，已新建一趟新对话：${String(restoreError?.message || restoreError)}`);
   if (aiRestoreError) startupWarnings.push('浏览器里的模型配置无法读取，请在「模型」中重新填写。');
+  if (originalStorageProtected) startupWarnings.push('原始数据备份未能额外写入本机存储；请先下载原始备份，下载前不会覆盖旧数据。');
   if (startupWarnings.length) showToast(startupWarnings.join(' '), 'error');
 }
 

@@ -912,11 +912,16 @@ export function solveModel(model, options = {}) {
   const totalPoints = model.stages.reduce((sum, stage) => sum + stage.places.length, 0);
   const plans = [];
   const variantReports = [];
+  const localCurrency = model.pricing?.localCurrency ?? 'CNY';
+  const localCurrencyIsCny = /^(?:CNY|RMB|CNH|人民币)$/i.test(String(localCurrency).trim());
+  const optionTravelers = Number.isInteger(options.travelers) && options.travelers > 0 ? options.travelers : null;
   const pricing = {
-    travelers: model.pricing?.travelers ?? 1,
+    travelers: optionTravelers ?? model.pricing?.travelers ?? 1,
     intercityCnyPerPerson: model.pricing?.intercityCnyPerPerson ?? 0,
-    localCurrency: model.pricing?.localCurrency ?? 'CNY',
-    localToCny: model.pricing?.localToCny ?? 1,
+    localCurrency,
+    localToCny: model.pricing?.localToCny !== undefined
+      ? model.pricing.localToCny
+      : (localCurrencyIsCny ? 1 : null),
     ticketsCnyPerPerson: model.pricing?.ticketsCnyPerPerson ?? 0,
   };
   const stepsRounding = model.stepsRounding ?? 100;
@@ -997,9 +1002,13 @@ export function solveModel(model, options = {}) {
     itinerary.push(...(model.after ?? []).map((event) => attachDay(event, lastStageDay)));
 
     const localTransportCost = best.localTransportCost;
-    const localTransportCny = roundTo(localTransportCost * pricing.localToCny, 2);
-    const costPerPerson = roundTo(pricing.intercityCnyPerPerson + pricing.ticketsCnyPerPerson + localTransportCny, 1);
-    const costGroup = roundTo(costPerPerson * pricing.travelers, 2);
+    const localTransportCny = pricing.localToCny === null
+      ? (localTransportCost > 0 ? null : 0)
+      : roundTo(localTransportCost * pricing.localToCny, 2);
+    const costPerPerson = localTransportCny === null
+      ? null
+      : roundTo(pricing.intercityCnyPerPerson + pricing.ticketsCnyPerPerson + localTransportCny, 1);
+    const costGroup = costPerPerson === null ? null : roundTo(costPerPerson * pricing.travelers, 2);
     const stepsExact = best.totalSteps;
     const steps = Math.round(stepsExact / stepsRounding) * stepsRounding;
     const paidLegs = best.stages.flatMap((stage) => stage.paidLegs);
@@ -1021,6 +1030,7 @@ export function solveModel(model, options = {}) {
       points: totalPoints,
       steps,
       stepsExact,
+      travelers: pricing.travelers,
       localTransport: localTransportCost > 0 ? `${pricing.localCurrency} ${localTransportCost}/人` : `${pricing.localCurrency} 0`,
       localTransportCost,
       localCurrency: pricing.localCurrency,
@@ -1038,6 +1048,7 @@ export function solveModel(model, options = {}) {
         localTransportCost,
         localTransportCny,
         localCurrency: pricing.localCurrency,
+        travelers: pricing.travelers,
         paidLegs,
         stageRoutes: best.stages.map((stage) => {
           const timing = stageTiming.get(stage.stageId);
@@ -1095,6 +1106,25 @@ function planningText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function planningHeadcount(planning) {
+  if (!planning || typeof planning !== 'object') return 0;
+  let total = 0;
+  for (const key of ['adults', 'children', 'elderly']) {
+    const value = Number(planning[key]);
+    if (Number.isFinite(value) && value > 0) total += value;
+  }
+  return total;
+}
+
+function finiteAmount(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim()) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+  return null;
+}
+
 function planningClock(value) {
   const text = planningText(value);
   const match = text.match(/(?:^|[^\d])([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)/);
@@ -1141,8 +1171,9 @@ function requirementTerms(value, protectedNames = []) {
     return restored;
   };
   return working
-    .split(/[、,，;；\n]+|以及|还有|和|与|及|跟|&|＋|\+/)
+    .split(/[、,，;；\n/|｜／]+|以及|还有|和|与|及|跟|&|＋|\+/)
     .flatMap((part) => part.split(/\s+and\s+/i))
+    .flatMap((part) => part.split(/\s+/))
     .map(restore)
     .filter(Boolean);
 }
@@ -1163,11 +1194,17 @@ function magnitudeMultiplier(value) {
 function parsePlanningBudget(value) {
   const text = planningText(value);
   if (!text) return null;
-  if (/(美元|美金|USD|日元|JPY|欧元|EUR|港币|港元|HKD|澳门元|澳门币|澳門幣|MOP|台币|新台币|TWD|韩元|KRW|英镑|GBP|葡币|€|\$|£|円|원)/i.test(text)) {
-    return { ok: false, reason: '预算使用了非人民币币种，本地费用核对只按人民币估算' };
-  }
   if (/(不含|除去|扣除|另算|不计算)/.test(text)) {
     return { ok: false, reason: '预算描述含排除项（如不含大交通），无法直接与方案总价比较' };
+  }
+  // Do not rely on a finite list of foreign currency names. Remove only the
+  // number and unambiguous RMB/qualifier words; any unexplained currency or
+  // qualifier left over makes the budget impossible to compare safely.
+  const residue = text
+    .replace(/\d[\d,]*(?:\.\d+)?/g, ' ')
+    .replace(/[¥￥]|总预算|预算|人民币|CNY|RMB|CNH|每个人|每位|每人|人均|一共|总共|总计|合计|全部|整趟|整个行程|行程|旅行|大概|大约|约|上下|左右|以内|以下|上限|最多|不超过|封顶|最高|块钱|元|块|钱|万|千|百|整|人|日|天|内|余|多|为|是|[，,。.;；:：、/／()（）\-–—~～\s]/gi, '');
+  if (residue) {
+    return { ok: false, reason: '预算描述含有无法可靠识别为人民币的币种或限定词' };
   }
   const prefix = text.match(/(?:¥|￥|CNY|RMB|人民币)\s*(\d[\d,]*(?:\.\d+)?)\s*(万|千|百)?/i);
   const suffix = text.match(/(\d[\d,]*(?:\.\d+)?)\s*(万|千|百)?\s*(?:元|块|CNY|RMB|人民币)/i);
@@ -1249,17 +1286,18 @@ export function auditPlanAgainstPlanning(plan, trip) {
     if (!dayGroups.has(event.day)) dayGroups.set(event.day, []);
     dayGroups.get(event.day).push(event);
   }
+  const eventDays = new Set(dayGroups.keys());
 
   const missingDays = Array.from({ length: plannedDays }, (_, index) => index + 1)
-    .filter((day) => !stageDays.includes(day));
-  const extraDays = [...new Set(stageDays)].filter((day) => day > plannedDays);
+    .filter((day) => !eventDays.has(day));
+  const extraDays = [...eventDays].filter((day) => day > plannedDays || day < 1);
   if (missingDays.length || extraDays.length) {
     const parts = [];
     if (missingDays.length) parts.push(`缺少第 ${missingDays.join('、')} 天`);
     if (extraDays.length) parts.push(`多出第 ${extraDays.join('、')} 天`);
-    add('days', '行程天数覆盖', 'fail', `行程为 ${plannedDays} 天，模型${parts.join('，')}`);
+    add('days', '行程天数覆盖', 'fail', `行程为 ${plannedDays} 天，方案${parts.join('，')}`);
   } else {
-    add('days', '行程天数覆盖', 'pass', `第 1–${plannedDays} 天都有路线阶段`);
+    add('days', '行程天数覆盖', 'pass', `第 1–${plannedDays} 天都有行程事件`);
   }
 
   const dateIssues = [];
@@ -1279,11 +1317,12 @@ export function auditPlanAgainstPlanning(plan, trip) {
 
   const timeIssueList = (limit, mode) => {
     const issues = [];
+    const unparsed = [];
     for (let day = 1; day <= plannedDays; day += 1) {
       for (const event of dayGroups.get(day) ?? []) {
         const range = planningTimeRange(event.time);
         if (!range) {
-          issues.push(`第 ${day} 天「${event.title || '未命名事件'}」的时间无法解析`);
+          unparsed.push(`第 ${day} 天「${event.title || '未命名事件'}」的时间无法解析`);
           continue;
         }
         const actual = mode === 'start' ? range.start : range.end + (range.overnight ? 1440 : 0);
@@ -1294,15 +1333,16 @@ export function auditPlanAgainstPlanning(plan, trip) {
         }
       }
     }
-    return issues;
+    return { issues, unparsed };
   };
 
   const dailyStart = planningClock(planning.dailyStart);
   if (planningText(planning.dailyStart)) {
     if (dailyStart === undefined) add('dailyStart', '每天可出发时间', 'unverified', '无法解析为 HH:MM');
     else {
-      const issues = timeIssueList(dailyStart, 'start');
+      const { issues, unparsed } = timeIssueList(dailyStart, 'start');
       if (issues.length) add('dailyStart', '每天可出发时间', 'fail', issues.slice(0, 3).join('；'));
+      else if (unparsed.length) add('dailyStart', '每天可出发时间', 'unverified', `${unparsed.slice(0, 3).join('；')}，无法确认所有事件不早于 ${formatClock(dailyStart)}`);
       else add('dailyStart', '每天可出发时间', 'pass', `所有行程事件均不早于 ${formatClock(dailyStart)}`);
     }
   }
@@ -1311,8 +1351,9 @@ export function auditPlanAgainstPlanning(plan, trip) {
   if (planningText(planning.dailyEnd)) {
     if (dailyEnd === undefined) add('dailyEnd', '每天最晚结束', 'unverified', '无法解析为 HH:MM');
     else {
-      const issues = timeIssueList(dailyEnd, 'end');
+      const { issues, unparsed } = timeIssueList(dailyEnd, 'end');
       if (issues.length) add('dailyEnd', '每天最晚结束', 'fail', issues.slice(0, 3).join('；'));
+      else if (unparsed.length) add('dailyEnd', '每天最晚结束', 'unverified', `${unparsed.slice(0, 3).join('；')}，无法确认所有事件不晚于 ${formatClock(dailyEnd)}`);
       else add('dailyEnd', '每天最晚结束', 'pass', `所有行程事件均不晚于 ${formatClock(dailyEnd)}`);
     }
   }
@@ -1380,20 +1421,31 @@ export function auditPlanAgainstPlanning(plan, trip) {
   if (budget) {
     if (!budget.ok) add('budget', '预算', 'unverified', budget.reason);
     else {
-      const headcount = (Number(planning.adults) || 0) + (Number(planning.children) || 0) + (Number(planning.elderly) || 0);
-      let actual;
-      let basis;
+      const headcount = planningHeadcount(planning);
+      const perPerson = finiteAmount(plan.costCnyPerPerson);
+      const group = finiteAmount(plan.costCnyGroup);
+      let actual = null;
+      let basis = '';
       if (budget.scope === 'perPerson') {
-        actual = Number(plan.costCnyPerPerson);
-        basis = `人均约 ¥${actual}`;
-      } else if (headcount > 0 && Number.isFinite(Number(plan.costCnyPerPerson))) {
-        actual = Number(plan.costCnyPerPerson) * headcount;
-        basis = `${headcount} 人 × 人均约 ¥${Number(plan.costCnyPerPerson)}`;
+        if (perPerson !== null) {
+          actual = perPerson;
+          basis = `人均约 ¥${perPerson}`;
+        } else if (group !== null && headcount > 0) {
+          actual = group / headcount;
+          basis = `团队总计约 ¥${group} ÷ ${headcount} 人`;
+        }
+      } else if (headcount > 0 && perPerson !== null) {
+        actual = perPerson * headcount;
+        basis = `${headcount} 人 × 人均约 ¥${perPerson}`;
+      } else if (group !== null) {
+        actual = group;
+        basis = `方案团队总计约 ¥${group}`;
+      } else if (perPerson !== null && headcount < 1) {
+        actual = null;
       } else {
-        actual = Number(plan.costCnyGroup);
-        basis = `方案团队总计约 ¥${actual}`;
+        actual = null;
       }
-      if (!Number.isFinite(actual)) add('budget', '预算', 'unverified', '方案没有可比较的人民币费用');
+      if (actual === null || !Number.isFinite(actual)) add('budget', '预算', 'unverified', '方案没有可比较的人民币费用（或缺少外币汇率）');
       else {
         const estimate = budget.scope === 'perPerson' ? `预计人均约 ¥${actual}` : `预计 ${basis}`;
         if (actual > budget.amount + 0.5) add('budget', '预算', 'fail', `${estimate}，超过预算 ¥${budget.amount}${budget.scope === 'perPerson' ? '/人' : ''}`);
@@ -1457,8 +1509,10 @@ export function auditPlanAgainstPlanning(plan, trip) {
     }
   }
 
-  const visitedIds = new Set(stages.flatMap((stage) => Array.isArray(stage.places) ? stage.places : []));
-  const visitedNames = [...visitedIds].map((id) => normalizePlanningName(places[id]?.name)).filter(Boolean);
+  const visitedNames = [...new Set(events.map((event) => {
+    const named = event?.placeId ? places[event.placeId]?.name : '';
+    return normalizePlanningName(named || event?.title || '');
+  }).filter(Boolean))];
   const protectedPlaceNames = Object.values(places).map((place) => place?.name).filter(Boolean);
   const mustSeeTerms = requirementTerms(planning.mustSee, protectedPlaceNames);
   if (mustSeeTerms.length) {

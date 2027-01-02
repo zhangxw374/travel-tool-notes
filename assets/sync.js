@@ -1,3 +1,5 @@
+import { migrateLegacyTrips } from './ids.js?v=20270102-1214';
+
 export const SYNC_STORAGE_KEY = 'travel-tool-notes.sync.v1';
 export const SYNC_GIST_DESCRIPTION = '行旅 · 工具手记 — 加密同步备份';
 export const SYNC_GIST_FILE = 'travel-tool-notes.sync.json';
@@ -156,8 +158,10 @@ function mergeChatMessages(localChat, remoteChat) {
  * - deletedTrips tombstones remove trips unless a trip has a newer updatedAt.
  */
 export function mergeWorkspaces(local, remote) {
-  const localTrips = Array.isArray(local?.trips) ? local.trips : [];
-  const remoteTrips = Array.isArray(remote?.trips) ? remote.trips : [];
+  const localPrepared = migrateLegacyTrips(Array.isArray(local?.trips) ? local.trips : [], local?.activeTripId);
+  const remotePrepared = migrateLegacyTrips(Array.isArray(remote?.trips) ? remote.trips : [], remote?.activeTripId);
+  const localTrips = localPrepared.trips;
+  const remoteTrips = remotePrepared.trips;
   const byId = new Map();
   for (const trip of localTrips) {
     if (trip?.id) byId.set(trip.id, { local: trip });
@@ -202,8 +206,8 @@ export function mergeWorkspaces(local, remote) {
     ordered.push(mergedById.get(trip.id));
     included.add(trip.id);
   }
-  let activeTripId = local?.activeTripId;
-  if (!ordered.some((trip) => trip.id === activeTripId)) activeTripId = remote?.activeTripId;
+  let activeTripId = localPrepared.activeTripId;
+  if (!ordered.some((trip) => trip.id === activeTripId)) activeTripId = remotePrepared.activeTripId;
   if (!ordered.some((trip) => trip.id === activeTripId)) activeTripId = ordered[0]?.id || '';
   return {
     schemaVersion: 1,

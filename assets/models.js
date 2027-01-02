@@ -973,6 +973,7 @@ export async function chatTurn(config, {
   signal,
   maxTokens,
   onText,
+  onActivity,
   stream = true,
 } = {}) {
   if (!config || !config.baseUrl || !config.model) throw new Error('模型配置不完整。');
@@ -989,6 +990,7 @@ export async function chatTurn(config, {
     if (error?.name === 'AbortError') throw error;
     throw new Error('请求没有到达模型服务：可能是网络不可达、浏览器跨域（CORS）限制、混合内容拦截，或接口地址不正确。');
   }
+  onActivity?.();
 
   if (!response.ok) {
     let raw = '';
@@ -1004,6 +1006,7 @@ export async function chatTurn(config, {
   const contentType = response.headers.get('content-type') || '';
   if (stream && /text\/event-stream/i.test(contentType)) {
     await readSse(response, (payload) => {
+      onActivity?.();
       let data;
       try { data = JSON.parse(payload); } catch { return; }
       if (config.protocol === 'openai' || config.protocol === 'azure') {
@@ -1024,6 +1027,7 @@ export async function chatTurn(config, {
       if (error?.name === 'AbortError') throw error;
       throw new Error('读取模型服务响应失败。');
     }
+    onActivity?.();
     let data = null;
     if (raw) {
       try { data = JSON.parse(raw); } catch { data = null; }

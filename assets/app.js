@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1815';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1833';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20270102-1815';
+} from './models.js?v=20270102-1833';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,11 +24,11 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20270102-1815';
-import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1815';
-import { currentPlanOf, planIdOf, selectTripPlan } from './plans.js?v=20270102-1815';
-import { findGap, reopenTripGap, resolveTripGap } from './gaps.js?v=20270102-1815';
-import { deleteTripEvidence, findEvidence, saveTripEvidence } from './evidence.js?v=20270102-1815';
+} from './sync.js?v=20270102-1833';
+import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1833';
+import { currentPlanOf, planIdOf, selectTripPlan } from './plans.js?v=20270102-1833';
+import { findGap, reopenTripGap, resolveTripGap } from './gaps.js?v=20270102-1833';
+import { deleteTripEvidence, findEvidence, saveTripEvidence } from './evidence.js?v=20270102-1833';
 import {
   canSkipStagePlace,
   listSkippedPlaces,
@@ -36,10 +36,24 @@ import {
   moveStagePlace,
   restoreStagePlace,
   skipStagePlace,
-} from './route-edit.js?v=20270102-1815';
-import { dayGroupKey, groupStartTime, previewDayStartShift } from './day-time.js?v=20270102-1815';
-import { buildTripMarkdown, buildTripPrintHtml, tripExportFilename } from './trip-export.js?v=20270102-1815';
-import { isBlankTripData, isFreshConversation, visibleSidebarTrips } from './sessions.js?v=20270102-1815';
+} from './route-edit.js?v=20270102-1833';
+import { dayGroupKey, groupStartTime, previewDayStartShift } from './day-time.js?v=20270102-1833';
+import { buildTripMarkdown, buildTripPrintHtml, tripExportFilename } from './trip-export.js?v=20270102-1833';
+import { isBlankTripData, isFreshConversation, visibleSidebarTrips } from './sessions.js?v=20270102-1833';
+import {
+  ROUTE_PLAN_INTERNAL_INSTRUCTION,
+  ROUTE_PLAN_USER_TEXT,
+  canGenerateRoutePlan,
+  hideSupersededRoutePlanErrors,
+  isHiddenChatMessage,
+  isLegacyRoutePlanPrompt,
+  shouldAutoStartRoutePlan,
+} from './route-plan.js?v=20270102-1833';
+import {
+  aiRequestBudget,
+  aiTimeoutMessage,
+  nextAiTimeout,
+} from './ai-timeout.js?v=20270102-1833';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
@@ -260,7 +274,6 @@ let resolvingGap = null;
 let editingEvidence = null;
 let deletingEvidence = null;
 const pendingAi = new Map();
-const AI_REQUEST_TIMEOUT_MS = 120000;
 const AI_TEST_TIMEOUT_MS = 45000;
 const AI_LIST_TIMEOUT_MS = 30000;
 const AUTO_SYNC_TIMEOUT_MS = 60000;
@@ -1573,17 +1586,18 @@ function renderConversationList() {
     .join('');
 }
 
-function renderPlanStartActions() {
+function renderPlanStartActions(trip = currentTrip()) {
   const ai = aiDisplayInfo();
   const toolsEnabled = aiConfig?.toolsEnabled !== false;
-  const canGenerate = ai.ready && toolsEnabled;
-  const aiAction = canGenerate
-    ? `<button type="button" class="web-btn web-btn-primary" data-action="quick-command" data-command="请根据当前行程的全部条件生成可行的 routeModel，为多日阶段标注 day，运行本地求解器，并根据 planningAudit 修正未通过项；确认 complete 后才汇报完成。">让 AI 生成路线并求解</button>`
-    : ai.ready
-      ? '<button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button>'
-      : '<button type="button" class="web-btn" data-action="model-settings">配置 AI 模型</button>';
-  const importAction = `<button type="button" class="web-btn${canGenerate ? '' : ' web-btn-primary'}" data-action="import" title="导入已有 Trip 或路线模型 JSON，无需配置 AI">导入已有路线</button>`;
-  return `<div class="tp-empty-actions">${aiAction}${importAction}</div>`;
+  if (trip && pendingAi.has(trip.id)) return '';
+  if (ai.ready && toolsEnabled) {
+    const label = trip?.autoPlanAttemptedAt ? '重新生成路线并求解' : '生成路线并求解';
+    return `<div class="tp-empty-actions"><button type="button" class="web-btn web-btn-primary" data-action="plan-route">${label}</button></div>`;
+  }
+  const aiAction = ai.ready
+    ? '<button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button>'
+    : '<button type="button" class="web-btn" data-action="model-settings">配置 AI 模型</button>';
+  return `<div class="tp-empty-actions">${aiAction}</div>`;
 }
 
 function renderBlankConversationActions() {
@@ -1594,7 +1608,7 @@ function renderBlankConversationActions() {
     : !toolsEnabled
       ? '<button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button>'
       : '';
-  return `<div class="tp-empty-actions"><button type="button" class="web-btn web-btn-primary" data-action="load-sample" title="无需配置 AI，直接查看一份完整示例行程">查看示例行程</button><button type="button" class="web-btn" data-action="import" title="导入已有 Trip 或路线模型 JSON，无需配置 AI">导入已有路线</button>${modelAction}</div>`;
+  return `<div class="tp-empty-actions"><button type="button" class="web-btn web-btn-primary" data-action="load-sample" title="无需配置 AI，直接查看一份完整示例行程">查看示例行程</button>${modelAction}</div>`;
 }
 
 function renderPlanningAudit(trip) {
@@ -1678,12 +1692,13 @@ function renderPlanningAudit(trip) {
 function renderPlans(trip, macau) {
   if (!Array.isArray(trip.plans) || trip.plans.length === 0) {
     if (!trip.routeModel) {
+      const pending = pendingAi.has(trip.id);
       return `
 <section id="panel-plans" role="tabpanel" aria-label="方案">
   <div class="tp-empty tp-empty-guide">
-    <strong>还没有路线模型</strong>
-    <p>这趟旅行目前只有基本条件。点击下方按钮，让 AI 根据这些条件生成路线模型并求解。</p>
-    ${renderPlanStartActions()}
+    <strong>${pending ? '正在生成路线和方案' : '还没有路线和方案'}</strong>
+    <p>${routePlanEmptyMessage(pending)}</p>
+    ${renderPlanStartActions(trip)}
   </div>
 </section>`;
     }
@@ -2070,7 +2085,7 @@ function renderRouteMap(trip) {
 <section id="panel-map" role="tabpanel" aria-label="地图">
   <div class="tp-empty tp-empty-guide">
     <strong>还没有路线</strong>
-    <p>这趟旅行还没有路线模型。导入 routeModel，或让 AI 生成并求解后，这里会显示站点和路线示意图。</p>
+    <p>这趟旅行还没有路线模型。生成路线并求解后，这里会显示站点和路线示意图。</p>
   </div>
 </section>`;
   }
@@ -2206,11 +2221,17 @@ function artifactPanel(trip, macau) {
   return renderPlans(trip, macau);
 }
 
-function initialIntro(trip, hasPlans) {
+function routePlanEmptyMessage(pending = false) {
+  if (pending) return '正在根据当前条件生成路线和方案，请稍候。';
+  const ai = aiConfig ? aiAvailability(aiConfig) : null;
+  if (!ai?.ready) return '这趟旅行目前只有基本条件。配置 AI 模型后会自动根据这些条件生成路线和方案。';
+  if (aiConfig.toolsEnabled === false) return '这趟旅行目前只有基本条件。开启 AI 工具后会自动根据这些条件生成路线和方案。';
+  return '这趟旅行还没有生成路线和方案。可以按当前条件重新生成。';
+}
+
+function initialIntro(trip, hasPlans, pending = false) {
   if (isBlankTripData(trip)) return '这是新对话。直接告诉我目的地、出发日期和同行情况，也可以填写下方的旅行条件。';
-  if (!trip.routeModel && !hasPlans) {
-    return '这趟旅行目前只有基本条件，还没有可计算的路线模型。点击下方按钮，让 AI 根据当前条件生成路线模型并求解。';
-  }
+  if (!trip.routeModel && !hasPlans) return routePlanEmptyMessage(pending);
   if (trip.solver?.status === 'limited' || trip.solver?.search?.limited === true) {
     return hasPlans
       ? '路线搜索达到了当前工作量上限，原方案暂时保留，但尚未完成新的搜索。请减少同一天的景点或交通备选后重新求解。'
@@ -2235,7 +2256,7 @@ function initialIntro(trip, hasPlans) {
     return `当前模型已求解，共 ${trip.plans.length} 个方案。`;
   }
   if (trip.routeModel) return '路线模型已经载入，但还没有求解结果。输入“重新求解”生成方案。';
-  return '这趟旅行目前只有基本条件，还没有可计算的路线模型。点击下方按钮，让 AI 根据当前条件生成路线模型并求解。';
+  return routePlanEmptyMessage(pending);
 }
 
 function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps, openEvidence = 0) {
@@ -2303,6 +2324,7 @@ function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps, ope
 function renderStoredChat(trip, artifactHtml, lastAssistantIndex) {
   const messages = Array.isArray(trip.chat) ? trip.chat : [];
   const rendered = messages.map((message, index) => {
+    if (isHiddenChatMessage(message)) return '';
     if (message.role === 'user') {
       const imageNote = message.meta?.imageCount
         ? `<p class="chat-user-image-note">附 ${Number(message.meta.imageCount)} 张图片（仅随该次请求发送，未保存在对话中）</p>`
@@ -2521,7 +2543,7 @@ function buildTripContext(trip) {
   });
 }
 
-function buildAiSystem(trip, { toolsEnabled = true } = {}) {
+function buildAiSystem(trip, { toolsEnabled = true, autoPlan = false } = {}) {
   const ability = toolsEnabled
     ? [
       '你可以通过工具直接操作当前行程：查看状态与路线模型、新建或更新旅行、校验并导入路线模型、运行本地求解器、记录证据和缺口、切换结果视图；也可以使用 web_search 查询公开网页、get_weather 查询当前及未来最多 7 天天气、map_route 查询步行或驾车距离和预计时间。仅在用户明确要求，或为了完成当前请求确实必要时调用工具；不要擅自反复求解或覆盖路线模型。',
@@ -2538,6 +2560,7 @@ function buildAiSystem(trip, { toolsEnabled = true } = {}) {
     '你是网页「行旅 · 工具手记」中的旅行规划助手，由用户在自己的浏览器里填入 API Key 后调用。',
     '请用中文回答（除非用户使用其他语言）。先给结论，再给关键理由；回答简洁、具体、可执行，可以指出取舍、风险和需要核实的点。',
     ...ability,
+    ...(autoPlan ? [ROUTE_PLAN_INTERNAL_INSTRUCTION] : []),
     network,
     '判断是否完成路线时，以本地工具返回的求解结果和 planningAudit 为准。只有本地求解成功且 planningAudit.complete 为 true，才能说已经按全部条件完成；solverStatus="solved" 只表示路线模型内部可行。solverStatus="limited" 表示搜索达到工作量上限、尚未完成，既不能当作不可行，也不能声称已证明最优，应简化路线模型（例如减少同一天的景点或交通备选）后重试。planningAudit 的 fail 必须针对未通过项修改路线模型并重新求解；unverified、partial 或 stale 都必须逐项说明并继续核实、记录缺口或请用户确认，不得忽略，也不得声称已全部满足。',
     '不要索取、复述或透露用户的 API Key 或其他凭据。',
@@ -2551,6 +2574,7 @@ function buildAiHistory(trip) {
     message && (message.role === 'user' || message.role === 'assistant')
     && typeof message.text === 'string' && message.text.trim()
     && !(message.meta?.kind === 'ai' && message.meta.status === 'error')
+    && !(message.role === 'user' && isLegacyRoutePlanPrompt(message.text))
   ));
   const selected = [];
   let chars = 0;
@@ -2575,6 +2599,7 @@ function limitModelReply(text) {
 }
 
 const AI_MAX_TOOL_ROUNDS = 6;
+const AI_PLAN_MAX_TOOL_ROUNDS = 10;
 const SEARCH_RELAY_BASE = (providerById('macaron-mintcn')?.baseUrl || '').replace(/\/v1\/?$/, '')
   || 'https://preview-1723e70eb5eef967.up.railway.app';
 const AI_TOOL_INFO = {
@@ -3381,18 +3406,23 @@ function updateLiveAiRow(entry) {
 async function runAiConversation(entry, history, system, config, toolsEnabled) {
   const messages = [...history];
   const tools = toolsEnabled ? AI_TOOLS : [];
-  for (let round = 0; round < AI_MAX_TOOL_ROUNDS; round += 1) {
+  const maxRounds = entry.autoPlan ? AI_PLAN_MAX_TOOL_ROUNDS : AI_MAX_TOOL_ROUNDS;
+  for (let round = 0; round < maxRounds; round += 1) {
     if (entry.cancelled) throw aiAbortError();
+    entry.touch?.();
     entry.liveText = '';
     entry.phase = round === 0 ? '正在生成回复…' : '正在整理工具结果…';
     updateLiveAiRow(entry);
     const roundTrip = aiTripForEntry(entry);
-    const roundSystem = roundTrip ? buildAiSystem(roundTrip, { toolsEnabled }) : system;
+    const roundSystem = roundTrip
+      ? buildAiSystem(roundTrip, { toolsEnabled, autoPlan: entry.autoPlan })
+      : system;
     const result = await chatTurn(config, {
       system: roundSystem,
       messages,
       tools,
       signal: entry.controller.signal,
+      onActivity: () => entry.touch?.(),
       onText: (_delta, fullText) => {
         if (entry.cancelled) return;
         entry.liveText = fullText;
@@ -3400,6 +3430,7 @@ async function runAiConversation(entry, history, system, config, toolsEnabled) {
       },
     });
     if (entry.cancelled) throw aiAbortError();
+    entry.touch?.();
     entry.geminiParts = Array.isArray(result.geminiParts) && result.geminiParts.length ? result.geminiParts : [];
     if (!result.toolCalls?.length || !toolsEnabled) {
       return { text: result.text || '', finishReason: result.finishReason || '', actions: entry.actions };
@@ -3416,6 +3447,7 @@ async function runAiConversation(entry, history, system, config, toolsEnabled) {
     updateLiveAiRow(entry);
     for (const call of result.toolCalls) {
       if (entry.cancelled) throw aiAbortError();
+      entry.touch?.();
       const parsed = parseToolArguments(call);
       let outcome;
       if (!parsed.ok) {
@@ -3428,6 +3460,7 @@ async function runAiConversation(entry, history, system, config, toolsEnabled) {
       } else {
         outcome = await executeAiTool(call.name, parsed.value, entry);
       }
+      entry.touch?.();
       if (outcome.mutating) {
         entry.actions.push({ name: call.name, label: outcome.label, summary: outcome.summary });
       }
@@ -3446,12 +3479,15 @@ async function runAiConversation(entry, history, system, config, toolsEnabled) {
   entry.phase = '正在整理最终回复…';
   updateLiveAiRow(entry);
   const finalTrip = aiTripForEntry(entry);
-  const finalSystem = finalTrip ? buildAiSystem(finalTrip, { toolsEnabled }) : system;
+  const finalSystem = finalTrip
+    ? buildAiSystem(finalTrip, { toolsEnabled, autoPlan: entry.autoPlan })
+    : system;
   const final = await chatTurn(config, {
     system: finalSystem,
     messages,
     tools: [],
     signal: entry.controller.signal,
+    onActivity: () => entry.touch?.(),
     onText: (_delta, fullText) => {
       if (entry.cancelled) return;
       entry.liveText = fullText;
@@ -3485,17 +3521,20 @@ function stopAiRequest(tripId) {
   try { entry.controller.abort(); } catch { /* already settled */ }
 }
 
-function startAiRequest(trip, config, triggerMessageId = null, images = []) {
+function startAiRequest(trip, config, triggerMessageId = null, images = [], options = {}) {
   const originTripId = trip.id;
   clearAiUndo();
   const snapshot = { ...config };
   const provider = providerById(snapshot.provider);
   const label = provider?.shortLabel || provider?.label || '模型';
+  const autoPlan = Boolean(options.autoPlan);
   const controller = new AbortController();
   const entry = {
     controller,
     label,
+    autoPlan,
     timedOut: false,
+    timeoutReason: 'idle',
     cancelled: false,
     discard: false,
     tripId: originTripId,
@@ -3510,12 +3549,47 @@ function startAiRequest(trip, config, triggerMessageId = null, images = []) {
   };
   pendingAi.set(originTripId, entry);
   const undoSnapshot = JSON.stringify(trip);
-  const timeoutId = window.setTimeout(() => {
-    entry.timedOut = true;
-    controller.abort();
-  }, AI_REQUEST_TIMEOUT_MS);
+  const timeoutBudget = aiRequestBudget({ autoPlan });
+  const startedAt = Date.now();
+  entry.lastActivityAt = startedAt;
+  let timeoutId = null;
+  let lastRearmAt = startedAt;
+  const armTimeout = () => {
+    if (entry.timedOut || entry.cancelled) return;
+    const next = nextAiTimeout({
+      startedAt,
+      lastActivityAt: entry.lastActivityAt,
+      now: Date.now(),
+      ...timeoutBudget,
+    });
+    lastRearmAt = Date.now();
+    window.clearTimeout(timeoutId);
+    timeoutId = window.setTimeout(() => {
+      if (entry.cancelled) return;
+      const latest = nextAiTimeout({
+        startedAt,
+        lastActivityAt: entry.lastActivityAt,
+        now: Date.now(),
+        ...timeoutBudget,
+      });
+      if (latest.delay > 0) {
+        armTimeout();
+        return;
+      }
+      entry.timedOut = true;
+      entry.timeoutReason = latest.reason;
+      controller.abort();
+    }, next.delay);
+  };
+  entry.touch = () => {
+    if (entry.timedOut || entry.cancelled) return;
+    const now = Date.now();
+    entry.lastActivityAt = now;
+    if (now - lastRearmAt >= 500) armTimeout();
+  };
+  armTimeout();
   const toolsEnabled = snapshot.toolsEnabled !== false;
-  const system = buildAiSystem(trip, { toolsEnabled });
+  const system = buildAiSystem(trip, { toolsEnabled, autoPlan });
   const history = buildAiHistory(trip);
   if (images.length) {
     for (let index = history.length - 1; index >= 0; index -= 1) {
@@ -3542,7 +3616,7 @@ function startAiRequest(trip, config, triggerMessageId = null, images = []) {
       }
     } catch (error) {
       if (entry.timedOut) {
-        errorText = `模型请求超时：${Math.round(AI_REQUEST_TIMEOUT_MS / 1000)} 秒内没有收到回复，请检查网络或稍后重试。`;
+        errorText = aiTimeoutMessage(entry.timeoutReason, { maxMs: timeoutBudget.maxMs });
       } else if (entry.cancelled || error?.name === 'AbortError') {
         errorText = '';
       } else {
@@ -3556,6 +3630,7 @@ function startAiRequest(trip, config, triggerMessageId = null, images = []) {
       }
     } finally {
       window.clearTimeout(timeoutId);
+      entry.touch = null;
       if (pendingAi.get(entry.tripId) === entry) pendingAi.delete(entry.tripId);
     }
     if (entry.discard) return;
@@ -3631,7 +3706,6 @@ function render(scrollMode = 'preserve') {
     || (Array.isArray(trip.evidence) && trip.evidence.length > 0)
     || gaps.length > 0;
 
-  const intro = initialIntro(trip, hasPlans);
   const storedChat = Array.isArray(trip.chat) ? trip.chat : [];
   const lastAssistantIndex = storedChat.reduce((found, message, index) => (
     message?.role !== 'user' ? index : found
@@ -3646,6 +3720,7 @@ function render(scrollMode = 'preserve') {
   const pendingImage = imageDrafts.get(trip.id) || null;
   const speechSupported = Boolean(speechRecognitionCtor());
   const voiceListening = speechListeningTripId === trip.id;
+  const intro = initialIntro(trip, hasPlans, pending);
   const modeText = pending ? (pendingEntry.phase || '正在生成回复…') : aiDisplay.modeLabel;
   const textareaPlaceholder = pending
     ? 'AI 正在生成，点击右侧停止按钮可中断…'
@@ -3655,7 +3730,7 @@ function render(scrollMode = 'preserve') {
   <div class="chat-avatar" aria-hidden="true">${COMPASS_MARK}</div>
   <div class="chat-assistant-body">
     <p class="chat-text">${esc(intro)}</p>
-    ${!hasArtifact ? (inlineTripForm ? renderBlankConversationActions() : renderPlanStartActions()) : ''}
+    ${!hasArtifact ? (inlineTripForm ? renderBlankConversationActions() : renderPlanStartActions(trip)) : ''}
     ${lastAssistantIndex < 0 ? artifactHtml : ''}
   </div>
 </article>`;
@@ -3681,13 +3756,6 @@ function render(scrollMode = 'preserve') {
   </div>
   <div id="inline-trip-form-host"></div>
 </section>` : '';
-  const inlineSubmitBar = inlineTripForm ? `
-<div class="chat-inline-submit">
-  <div class="chat-inline-submit-inner">
-    <p id="inline-new-trip-submit-note" class="chat-inline-submit-note">名称和日期必填，其余可以留空。</p>
-    <button type="submit" form="new-trip-form" id="inline-new-trip-submit" class="web-btn web-btn-primary" aria-describedby="inline-new-trip-submit-note">创建行程</button>
-  </div>
-</div>` : '';
   const storageLabel = storageOK ? '本机保存' : '仅本次会话';
 
   app.innerHTML = `
@@ -3755,7 +3823,6 @@ function render(scrollMode = 'preserve') {
       </div>
     </div>
 
-    ${inlineSubmitBar}
     <div class="chat-composer-area">
       <form id="composer-form" class="chat-composer${pending ? ' is-pending' : ''}">
         <label class="chat-sr-only" for="composer-input">输入消息或本地指令</label>
@@ -3890,6 +3957,7 @@ function selectTrip(id) {
   if (isNarrow()) sidebarOpen = false;
   persistState();
   render('artifact');
+  maybeStartRoutePlan(currentTrip());
   focusConversationAfterRender(id);
 }
 
@@ -4192,7 +4260,7 @@ function handleInstruction(trip, text) {
       || (Array.isArray(trip.evidence) && trip.evidence.length > 0)
       || (Array.isArray(trip.gaps) && trip.gaps.length > 0);
     if (!tab || !hasArtifact) {
-      return { reply: '当前还没有可查看的结果视图。导入 routeModel 并重新求解后再看。', scroll: 'latest' };
+      return { reply: '当前还没有可查看的结果视图。生成路线并求解后再看。', scroll: 'latest' };
     }
     activeTab = tab.id;
     return { reply: `已切换到「${tab.label}」视图。`, scroll: 'latest' };
@@ -4208,7 +4276,7 @@ function handleInstruction(trip, text) {
     return { reply: '已新建一个空白「新对话」。可以直接描述需求，或在下方填写旅行条件。', scroll: 'latest', open: 'new' };
   }
   if (/^(导入|import)$/.test(cleaned)) {
-    return { reply: '已打开导入对话框。可以粘贴完整的行程文件、单趟 Trip 或 routeModel JSON。', scroll: 'latest', open: 'import' };
+    return { reply: '已打开导入对话框。可以粘贴完整备份或单趟 Trip JSON。', scroll: 'latest', open: 'import' };
   }
   if (/^(导出|export)$/.test(cleaned)) {
     const filename = downloadState();
@@ -4291,7 +4359,7 @@ function prepareNewTripForm(trip) {
   newTripKicker.textContent = creating ? 'NEW TRIP' : 'EDIT TRIP';
   newTripTitle.textContent = creating ? '填写旅行条件' : '编辑旅行条件';
   newTripIntro.textContent = creating
-    ? '填写你能确定的条件；不确定的可以留空。填写内容会自动暂存在本机，创建后会开始这趟行程，不会复制或继承其他行程的日期、同行者、证据和路线。'
+    ? '填写你能确定的条件；不确定的可以留空。填写内容会自动暂存在本机。创建后，AI 可用且已开启工具时会立即按这些条件生成路线和方案；不会复制或继承其他行程的日期、同行者、证据和路线。'
     : '修改行程名称、日期和已保存的规划条件。保存后保留现有路线模型、方案、证据和对话；路线条件、目的地或日期变化后需要重新求解。';
   newTripSubmit.textContent = creating ? '创建行程' : '保存条件';
   if (creating && newTripForm.classList.contains('is-inline') && !editingTripId) {
@@ -4557,6 +4625,43 @@ function sendChatMessage(overrideText) {
   render('latest');
   app.querySelector('#composer-input')?.focus();
   if (!saved) showToast('已更新，但当前浏览器无法本地保存；刷新后会丢失改动。', 'error');
+}
+
+function routePlanSetupHint() {
+  const availability = aiConfig ? aiAvailability(aiConfig) : { ready: false };
+  if (!availability.ready) return '配置 AI 模型后会自动根据条件生成路线和方案。';
+  if (aiConfig.toolsEnabled === false) return '开启 AI 工具后会自动根据条件生成路线和方案。';
+  return '';
+}
+
+function routePlanPromptMessage(trip) {
+  const chat = Array.isArray(trip.chat) ? trip.chat : [];
+  const recent = [...chat].reverse().find((message) => message && (
+    message.role === 'user'
+    || (message.role === 'assistant' && message.meta?.status !== 'error')
+  ));
+  if (recent?.role === 'user' && recent.meta?.kind === 'route-plan' && recent.meta?.hidden === true) {
+    return recent;
+  }
+  return addChatMessage(trip, 'user', ROUTE_PLAN_USER_TEXT, { hidden: true, kind: 'route-plan' });
+}
+
+function maybeStartRoutePlan(trip, { force = false } = {}) {
+  if (!trip || !aiConfig) return false;
+  const options = {
+    aiReady: aiAvailability(aiConfig).ready,
+    toolsEnabled: aiConfig.toolsEnabled !== false,
+    pending: pendingAi.has(trip.id),
+  };
+  if (force ? !canGenerateRoutePlan(trip, options) : !shouldAutoStartRoutePlan(trip, options)) return false;
+  trip.autoPlanAttemptedAt = new Date().toISOString();
+  touchTrip(trip);
+  hideSupersededRoutePlanErrors(trip.chat);
+  const promptMessage = routePlanPromptMessage(trip);
+  const saved = persistState();
+  startAiRequest(trip, { ...aiConfig }, promptMessage.id, [], { autoPlan: true });
+  if (!saved) showToast('路线规划已开始，但当前浏览器无法保存进度；刷新后会丢失。', 'error');
+  return true;
 }
 
 function createTripFromValues(values) {
@@ -5294,14 +5399,20 @@ async function handleNewTripSubmit(event) {
       const saved = persistState();
       if (saved && creating) clearNewTripDraft();
       render(creating ? 'top' : 'preserve');
-      app.querySelector('#composer-input')?.focus();
+      const started = maybeStartRoutePlan(trip);
+      if (!pendingAi.has(trip.id)) app.querySelector('#composer-input')?.focus();
+      const planHint = routePlanSetupHint();
       const message = creating
-        ? `已创建「${trip.title}」。之后可以让 AI 按新条件生成路线模型并求解。`
-        : outcome.needsSolve
-          ? (trip.routeModel
-            ? '已保存条件。现有路线可能已不匹配，请重新求解；若天数或日期已变，需要先让 AI 更新路线模型的 day 标注。'
-            : '已保存条件。之后可以让 AI 按新条件生成路线模型并求解。')
-          : `已保存「${trip.title}」的条件。`;
+        ? (started
+          ? `已创建「${trip.title}」，正在根据条件生成路线和方案。`
+          : `已创建「${trip.title}」。${planHint || '可以继续补充条件。'}`)
+        : started
+          ? `已保存「${trip.title}」的条件，正在根据条件生成路线和方案。`
+          : outcome.needsSolve
+            ? (trip.routeModel
+              ? '已保存条件。现有路线可能已不匹配，请重新求解；若天数或日期已变，需要先让 AI 更新路线模型的 day 标注。'
+              : `已保存条件。${planHint || '可以继续补充条件。'}`)
+            : `已保存「${trip.title}」的条件。`;
       showToast(message, saved ? 'info' : 'error');
       if (!saved) showToast('已保存，但当前浏览器无法本地保存；刷新后会丢失。', 'error');
       return;
@@ -5314,8 +5425,14 @@ async function handleNewTripSubmit(event) {
     const saved = persistState();
     if (saved) clearNewTripDraft();
     render('top');
-    app.querySelector('#composer-input')?.focus();
-    showToast(`已新建「${trip.title}」。`, saved ? 'info' : 'error');
+    const started = maybeStartRoutePlan(trip);
+    if (!pendingAi.has(trip.id)) app.querySelector('#composer-input')?.focus();
+    showToast(
+      started
+        ? `已新建「${trip.title}」，正在根据条件生成路线和方案。`
+        : `已新建「${trip.title}」。${routePlanSetupHint() || '可以继续补充条件。'}`,
+      saved ? 'info' : 'error',
+    );
     if (!saved) showToast('已新建，但当前浏览器无法本地保存；刷新后会丢失。', 'error');
   } catch (error) {
     showNewTripError(String(error?.message || error));
@@ -5356,24 +5473,6 @@ function mergeImportedState(incoming, recoveryNote = '') {
   showToast(`已导入 ${count} 趟行程（新增 ${added}，更新 ${updated}）${recoveryNote}。`, saved ? 'info' : 'error');
 }
 
-function applyRouteModelToCurrent(rawModel) {
-  const trip = currentTrip();
-  if (!trip) throw new Error('当前没有可以应用模型的行程。');
-  validateRouteModel(rawModel);
-  abortAllAiRequests();
-  clearAiUndo();
-  trip.routeModel = rawModel;
-  trip.solver = null;
-  trip.replanRequested = true;
-  activeTab = 'plans';
-  addChatMessage(trip, 'assistant', '路线模型已应用到当前行程。输入“重新求解”生成最新方案。');
-  importDialog.close();
-  const saved = persistState();
-  render('latest');
-  app.querySelector('#composer-input')?.focus();
-  if (!saved) showToast('已应用模型，但当前浏览器无法本地保存；刷新后会丢失改动。', 'error');
-}
-
 function handleImportSubmit(event) {
   event.preventDefault();
   clearImportError();
@@ -5403,10 +5502,8 @@ function handleImportSubmit(event) {
     } else if (parsed && typeof parsed === 'object' && parsed.id && parsed.title && parsed.date) {
       const trip = normalizeTrip(parsed);
       incoming = normalizeState({ trips: [trip], activeTripId: trip.id });
-    } else if (parsed && typeof parsed === 'object' && parsed.places && parsed.stages && parsed.variants) {
-      applyRouteModelToCurrent(parsed);
     } else {
-      throw new Error('无法识别这份 JSON。需要完整导出文件（含 trips）、单趟 Trip，或一个 routeModel。');
+      throw new Error('无法识别这份 JSON。需要本页面导出的完整文件（含 trips）或单趟 Trip。');
     }
     if (incoming) mergeImportedState(incoming, recoveryNote);
   } catch (error) {
@@ -6415,11 +6512,14 @@ function handleModelSubmit(event) {
   const saved = persistAiConfig(aiConfig);
   modelDialog.close();
   render('preserve');
-  app.querySelector('#composer-input')?.focus();
+  const trip = currentTrip();
+  const started = maybeStartRoutePlan(trip);
+  if (!trip || !pendingAi.has(trip.id)) app.querySelector('#composer-input')?.focus();
+  const base = saved
+    ? `模型配置已保存：${aiDisplayInfo().label} · ${aiConfig.model}`
+    : '模型配置本次可用，但无法保存到本机。';
   showToast(
-    saved
-      ? `模型配置已保存：${aiDisplayInfo().label} · ${aiConfig.model}`
-      : '模型配置本次可用，但无法保存到本机。',
+    started ? `${base} 正在根据当前条件生成路线和方案。` : base,
     saved ? 'info' : 'error',
   );
 }
@@ -6469,6 +6569,15 @@ function wireStaticUi() {
     });
   }
   newTripForm.addEventListener('submit', handleNewTripSubmit);
+  newTripForm.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing) return;
+    if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!newTripForm.classList.contains('is-inline')) return;
+    if (!(event.target instanceof HTMLInputElement)) return;
+    if (['checkbox', 'radio', 'file', 'button', 'submit'].includes(event.target.type)) return;
+    event.preventDefault();
+    newTripForm.requestSubmit();
+  });
   newTripForm.addEventListener('input', (event) => {
     const target = event.target;
     if (target?.getAttribute?.('aria-invalid') === 'true') {
@@ -6704,6 +6813,12 @@ function wireStaticUi() {
       openSyncDialog();
     } else if (action === 'quick-command') {
       sendChatMessage(actionButton.getAttribute('data-command') || '');
+    } else if (action === 'plan-route') {
+      const trip = currentTrip();
+      if (!trip || pendingAi.has(trip.id)) return;
+      if (!maybeStartRoutePlan(trip, { force: true })) {
+        showToast(routePlanSetupHint() || '当前行程无法再生成路线方案，请检查条件或配置。', 'error');
+      }
     } else if (action === 'stop-ai') {
       const trip = currentTrip();
       if (trip) stopAiRequest(trip.id);

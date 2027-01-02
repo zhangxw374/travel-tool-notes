@@ -361,12 +361,13 @@ body {
 }
 
 .chat-side-footer {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
   flex: 0 0 auto;
-  gap: 3px;
+  gap: 4px 2px;
   margin-top: 4px;
-  padding: 10px 2px 0;
+  padding: 10px 0 0;
   border-top: 1px solid var(--tp-line);
 }
 
@@ -374,14 +375,17 @@ body {
   appearance: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  padding: 5px 6px;
+  min-width: 0;
+  padding: 6px 2px;
   color: var(--tp-muted);
   background: transparent;
   border: 1px solid transparent;
   border-radius: 7px;
   font-size: 11px;
   line-height: 1.4;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -399,10 +403,13 @@ body {
 }
 
 .chat-storage {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  margin-left: auto;
+  grid-column: 1 / -1;
+  margin-left: 0;
+  padding-top: 2px;
   color: var(--tp-muted);
   font-size: 10px;
   line-height: 1.4;
@@ -898,38 +905,6 @@ body {
 
 .chat-inline-planner #new-trip-form > .sheet-actions {
   display: none;
-}
-
-.chat-inline-submit {
-  flex: 0 0 auto;
-  padding: 10px clamp(16px, 3vw, 36px);
-  background: var(--chat-main);
-  border-top: 1px solid color-mix(in srgb, var(--tp-line) 70%, transparent);
-}
-
-.chat-inline-submit-inner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  width: 100%;
-  max-width: 860px;
-  margin: 0 auto;
-}
-
-.chat-inline-submit-note {
-  flex: 1 1 180px;
-  min-width: 0;
-  margin: 0;
-  color: var(--tp-muted);
-  font-size: 11px;
-  line-height: 1.6;
-}
-
-.chat-inline-submit .web-btn {
-  flex: 0 0 auto;
-  min-height: 44px;
 }
 
 .chat-result-card .tp-border-rule {
@@ -1681,10 +1656,6 @@ body {
     padding: 20px 14px 20px;
   }
 
-  .chat-inline-submit {
-    padding: 8px 14px;
-  }
-
   .chat-thread {
     gap: 18px;
   }
@@ -1738,10 +1709,6 @@ body {
 }
 
 @media (max-width: 600px) {
-  .chat-inline-submit .web-btn {
-    width: 100%;
-  }
-
   .chat-row-assistant {
     gap: 0;
   }
@@ -1841,11 +1808,6 @@ body {
   }
 
   .chat-composer-area {
-    padding-right: 10px;
-    padding-left: 10px;
-  }
-
-  .chat-inline-submit {
     padding-right: 10px;
     padding-left: 10px;
   }
@@ -2183,7 +2145,7 @@ dialog.sheet.sheet-wide {
   }
 }
 
-/* Short landscape windows: keep the composer and submit bar inside the viewport. */
+/* Short landscape windows: keep the composer inside the viewport. */
 @media (max-height: 480px) {
   .chat-topbar {
     min-height: 44px;
@@ -2208,17 +2170,6 @@ dialog.sheet.sheet-wide {
   .chat-composer {
     padding-top: 8px;
     padding-bottom: 6px;
-  }
-}
-
-@media (max-height: 420px) {
-  .chat-inline-submit {
-    padding-top: 6px;
-    padding-bottom: 6px;
-  }
-
-  .chat-inline-submit-note {
-    display: none;
   }
 }
 

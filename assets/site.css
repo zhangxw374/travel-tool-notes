@@ -296,10 +296,6 @@ dialog.sheet::backdrop {
   .chat-inline-planner {
     padding: 14px;
   }
-
-  .chat-inline-planner #new-trip-form .sheet-actions .web-btn-primary {
-    width: 100%;
-  }
 }
 
 .web-form-error {

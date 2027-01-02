@@ -1,4 +1,4 @@
-import { migrateLegacyTrips } from './ids.js?v=20270102-1815';
+import { migrateLegacyTrips } from './ids.js?v=20270102-1833';
 
 export const SYNC_STORAGE_KEY = 'travel-tool-notes.sync.v1';
 export const SYNC_GIST_DESCRIPTION = '行旅 · 工具手记 — 加密同步备份';

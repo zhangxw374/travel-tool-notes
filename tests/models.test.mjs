@@ -668,3 +668,19 @@ test('Gemini signatures do not change OpenAI or Anthropic tool request bodies', 
   assert.equal(JSON.stringify(openAiBody).includes('thoughtSignature'), false);
   assert.equal(JSON.stringify(anthropicBody).includes('thoughtSignature'), false);
 });
+
+test('chatTurn reports response and SSE activity even without visible text', async (t) => {
+  let activity = 0;
+  installFetch(t, () => sseResponse([
+    { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-1', function: { name: 'get_weather', arguments: '{"city"' } }] } }] },
+    { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: ':"Paris"}' } }] }, finish_reason: 'tool_calls' }] },
+    '[DONE]',
+  ]));
+  const result = await chatTurn(openai, {
+    messages: [{ role: 'user', content: '查天气' }],
+    tools: [weatherTool],
+    onActivity: () => { activity += 1; },
+  });
+  assert.equal(result.toolCalls[0].name, 'get_weather');
+  assert.ok(activity >= 3, `expected response plus SSE activity, got ${activity}`);
+});

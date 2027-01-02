@@ -8,10 +8,10 @@
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <!-- 发布静态资源时同步更新 ?v=...，避免 GitHub Pages 的缓存继续返回旧文件。 -->
-  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20270102-1815">
-  <link rel="stylesheet" href="./assets/base.css?v=20270102-1815">
-  <link rel="stylesheet" href="./assets/site.css?v=20270102-1815">
-  <link rel="stylesheet" href="./assets/chat.css?v=20270102-1815">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20270102-1833">
+  <link rel="stylesheet" href="./assets/base.css?v=20270102-1833">
+  <link rel="stylesheet" href="./assets/site.css?v=20270102-1833">
+  <link rel="stylesheet" href="./assets/chat.css?v=20270102-1833">
 </head>
 <body>
   <div id="app">
@@ -180,7 +180,7 @@
       <p class="sheet-intro">读取本机文件，或直接粘贴 JSON。导入会与当前浏览器里的行程合并，同 id 的行程会被覆盖。</p>
       <form id="import-form">
         <input id="import-file" class="web-import-file" type="file" accept=".json,application/json" aria-label="选择 JSON 文件">
-        <p class="web-import-hint">支持：本页面导出的完整文件、单趟 Trip；或者只包含 routeModel 的路线模型 JSON（会应用到当前行程，其他条件不变）。</p>
+        <p class="web-import-hint">支持：本页面导出的完整备份文件（含 trips）或单趟 Trip JSON；导入会与当前行程合并。</p>
         <label class="web-field">
           <span>JSON 内容</span>
           <textarea id="import-text" class="web-import-text" spellcheck="false" placeholder="在这里粘贴 JSON…"></textarea>
@@ -468,7 +468,7 @@
   </dialog>
 
   <noscript>这个页面需要 JavaScript 来显示行程、运行求解器并连接模型。</noscript>
-  <script type="module" src="./assets/app.js?v=20270102-1815"></script>
+  <script type="module" src="./assets/app.js?v=20270102-1833"></script>
   <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes","githubOAuthClientId":"Ov23li5uf0SgfK2B3Tn4"}</script>
 </body>
 </html>

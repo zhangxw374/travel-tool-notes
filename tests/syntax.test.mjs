@@ -17,6 +17,8 @@ const files = [
   'assets/day-time.js',
   'assets/trip-export.js',
   'assets/sessions.js',
+  'assets/route-plan.js',
+  'assets/ai-timeout.js',
   'relay/server.mjs',
   'relay/guard.mjs',
 ];

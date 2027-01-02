@@ -5,7 +5,7 @@
 ## 1. 当前任务
 
 - 目标：按独立审查报告修复已确认的数据一致性、条件核对、模型协议、求解性能和界面问题，并补可执行测试与 CI。
-- 当前交付状态：第一批数据安全修复已上线（功能提交 `e9f64fd`）；第二批求解器/条件核对、模型协议、自动同步和工具上下文修复已上线（功能提交 `5cfa9c3`）；第三批求解器搜索预算与界面/无障碍修复已上线（功能提交 `f780601`）；第四批 relay Host/限流/超时、同步口令安全与本机配额提示已在工作区完成并验证，待通过交付门禁后提交发布。第四批若通过，剩余只有低优先/真机验证项。真实 GitHub 设备码授权仍需用户回来完成。
+- 当前交付状态：第一批数据安全修复已上线（功能提交 `e9f64fd`）；第二批求解器/条件核对、模型协议、自动同步和工具上下文修复已上线（功能提交 `5cfa9c3`）；第三批求解器搜索预算与界面/无障碍修复已上线（功能提交 `f780601`）；第四批 relay Host/限流/超时、同步口令安全与本机配额提示已完成本地验证并通过交付门禁，待提交发布。剩余主要是 relay 公网部署、低优先项和真机验证。真实 GitHub 设备码授权仍需用户回来完成。
 - 验收标准：跨天转场可解；条件核对不再把已确认反例报成通过；Claude/Gemini 多轮工具调用协议正确；自动同步在空白、删除和失败场景可见且不反复拉取；求解器达到工作量上限时不冻结数十秒且不误报不可行；表单错误、弹窗拖选、键盘焦点、朗读状态、长文本和对比度可用；relay 校验 Host、按 IP 分组限流并在上游超时返回 504；同步口令未经成功验证不覆盖已保存口令，改用新口令上传已有备份前会确认；配额失败有明确提示；`npm test` 与交付门禁可复跑。
 - 不在范围：实时票价、余位、自动订票/支付、视频/嵌入等专用 API、独立邮箱/密码账号、通用街道底图、对所有模型的字面兼容。
 - 约束条件：不使用真实 MintCN API Key；GitHub OAuth App 只需要公开 Client ID，不需要 Client Secret；GitHub Pages 从 `gh-pages` 根目录发布。
@@ -28,14 +28,14 @@
   - 同步口令：新增已验证口令与存储口令分离，查找 Gist、GitHub 登录、退出和切换“记住/自动同步”不再用未验证新口令覆盖已保存口令；已有 Gist 且使用不同/未验证口令上传前弹确认；上传、解密恢复或自动同步成功后才更新为已验证。口令全空白被拒绝。
   - 本机存储：`persistState` 写入失败会提示一次“本机保存失败”，左下角切换为“仅本次会话”，不再静默停用保存。
   - 测试：新增 `tests/relay-guard.test.mjs` 与 `tests/relay.test.mjs`（实际启动 relay 与 mock 上游），`npm test` 共 49 项通过；独立浏览器验证同步口令确认/取消/上传、配额失败提示。
-- 进行中：运行本地服务上的 `check-web-project` 交付门禁（含 test、web-smoke、可选 Lighthouse），通过后提交发布第四批。relay 公网 Railway 实例尚未更新，需要用新 `relay/server.mjs` + `relay/guard.mjs` 重新部署。
+- 进行中：第四批本地交付门禁已通过（退出码 0，报告见验证证据），待提交发布；relay 公网 Railway 实例尚未更新。
 - 下一步（1–3 个具体动作）：门禁通过后提交并核对线上；把 relay 同步到 `projects/travel-planner-relay` 并在有 Railway 访问条件时部署；真实 iPhone/iOS 输入缩放、P2-4 人工确认清除的独立回归仍待补。
 
 ## 4. 改动范围
 
 - 修改文件（第四批）：`assets/app.js`、`index.html`、`README.md`、`relay/server.mjs`、`relay/README.md`、`tests/syntax.test.mjs`、`PROJECT_STATE.md`。
 - 新增文件（第四批）：`relay/guard.mjs`、`tests/relay-guard.test.mjs`、`tests/relay.test.mjs`。
-- 未提交 / 未合并内容：第四批代码、测试、文档和资源版本 `20270102-0957`（app/base/site/icon 等）待门禁、待提交；第三批已上线。工作区仍有并行的 `assets/chat.css` toast 样式改动和 index 中对应的 `?v=20261231-1750` 引用，不属于本次审查修复；必须保留、不要回退。
+- 未提交 / 未合并内容：第四批代码、测试、文档和资源版本 `20270102-0957`（app/base/site/icon 等）已通过门禁，待提交；第三批已上线。工作区仍有并行的 `assets/chat.css` toast 样式改动和 index 中对应的 `?v=20261231-1750` 引用，不属于本次审查修复；必须保留、不要回退。
 - 其他未完成改动：Railway VM 上的 `/app/server.mjs` 已更新并重启，包含 GitHub 设备码代理；`projects/travel-planner-relay` 已同步源码。
 
 ## 5. 验证证据
@@ -55,7 +55,7 @@
 | Relay 防护 | `node --test tests/relay-guard.test.mjs tests/relay.test.mjs`（包含在 `npm test`） | 通过 | 错误 Host 返回 403；`/health` 无 upstream 字段；同一 IP 第 3 次 `/v1/models` 返回 429 且 `Retry-After>=1`，上游只收到 2 次请求；上游延迟响应头时 120 ms 配置返回 504；guard 的窗口/键隔离/转发地址测试通过 |
 | 同步口令与配额 | 独立 Chromium 自动化 | 通过 | 已有已验证口令时，草稿新口令切换“记住”后存储仍是旧口令；已有 Gist 使用不同口令上传先弹确认，取消时 PATCH 为 0、状态“已取消上传”；确认后 1 次 PATCH，存储口令更新为已验证的新值。模拟 `setItem` 配额异常后显示“本机保存失败”和“仅本次会话” |
 | 多标签/断点 | 第一批浏览器复测 | 通过 | 第二标签保存前合并外部新行程；跨 900px 断点重渲染，main 不 inert、输入框可聚焦 |
-| 交付门禁 | 待运行 `check-web-project`（本地服务 + `--audit`） | 未验证 | 待提交第四批并运行，报告路径待写入 |
+| 交付门禁 | `node scripts/check-web-project.mjs /private/tmp/ttn-gate-7a905bb --url http://127.0.0.1:8899/ --out /Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-100027 --audit --json` | 通过 | 2027-01-02 10:00（Asia/Shanghai），退出码 0；在 `7a905bb` 的干净 worktree 上本地服务端口 8899；`scripts`（npm test）49/49 通过；`web-smoke` Chrome/WebKit×桌面/手机四组均 200 且 0 错误；Lighthouse performance=0.84、accessibility=1、best-practices=1、seo=1；报告 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-100027/web-gate.json`（含 `web-smoke/report.json`、四张截图、`web-audit/lighthouse.report.html/.json`） |
 | 线上资源 | 第四批提交后核对 | 未验证 | 待通过门禁、提交并推送 `gh-pages` 后检查 `v=20270102-0957` 与哈希；前三批线上资源已核对 |
 | GitHub Actions | 第四批提交后核对 | 未验证 | 待推送后检查 49 项测试在两次 test 工作流上通过；前三批均成功 |
 | 线上冒烟 | 第四批提交后运行 | 未验证 | 待发布后运行 Chrome/WebKit 冒烟 |

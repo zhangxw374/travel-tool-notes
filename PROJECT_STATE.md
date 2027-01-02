@@ -4,33 +4,41 @@
 
 ## 1. 当前任务
 
-- 目标：接手 `travel-tool-notes` 开发。前序会话列表修复已完成；当前修复用户实际使用流程：去掉与输入区重复的新建提交栏和路线导入入口；侧栏底部四项操作不再竖排；提交条件后自动生成路线与方案，不再要求用户额外点击；隐藏内部规划指令；解决长路线规划被固定 120 秒总超时打断的问题。
-- 当前交付状态：接手基线为 `3ee09a2`；本批已完成实现、111 项测试、真实 Chromium + 模拟 AI 服务验证和交付门禁。功能提交 `ac0d9d9` 已推送 `origin/main` 与 `gh-pages`，GitHub Pages 构建成功并上线资源版本 `20270102-1833`，独立 Chromium 已在线验证；后续状态记录提交同步推送。
-- 当前批次验收标准与结果：
-  1. 空白新对话的内嵌条件表单下方不再出现“名称和日期必填，其余可以留空。”和常驻“创建行程”提交栏；表单字段仍可用 Enter 提交，标题/日期校验和草稿行为保持。**通过**。
-  2. 左侧底部“导入 / 导出 / 模型 / 同步”四项标签保持横向单行，不被挤成竖排；本机保存状态独立显示且不导致横向溢出。**通过**。
-  3. AI 已配置且工具开启时，填写条件并提交后立即自动开始路线规划（多日条件含 day），无需再点“让 AI 生成路线并求解”；过程中显示明确的生成状态，成功后显示方案和核对结果；AI 未配置或工具关闭时给出下一步配置说明而非重复要求点击生成。**通过**。
-  4. 用户可见对话不再出现“请根据当前行程的全部条件生成可行的 routeModel……确认 complete 后才汇报完成。”等技术指令；该指令只作为内部系统上下文发送，旧会话中已保存的同类指令也不再显示。**通过**。
-  5. 主区不再提供“导入已有路线”入口；导入仅用于完整备份/单趟 Trip JSON，不再接受只含 routeModel 的 JSON。**通过**。
-  6. 模型生成期间持续收到流式/工具活动时不因固定总时长 120 秒被错误中止；自动路线规划允许更长的总处理预算，真正长时间无新输出时仍可停止/超时并给出可重试状态。使用模拟流式服务与超时策略单测验证。**通过**。
-  7. 新增纯逻辑测试覆盖自动规划资格、内部指令隐藏与超时策略；Node 测试、真实 Chromium 桌面/手机关键流程、Chrome/WebKit 四组交付门禁通过，前序功能不回归。**通过**。
-- 本批验证摘要：`npm test` 111/111（19 组）；高频使用 1440×900 与窄屏 320/360/390 布局测量通过；用本地 OpenAI 兼容模拟服务验证 5 天崇左条件提交后自动完成 `get_route_model_guide → apply_route_model → final`，生成 `stage.day` 1–5 的 1 个方案、操作记录「导入路线模型」，不再出现内部提示；未配置/工具关闭后有明确引导，开启工具并保存后自动规划；超时后出现重试按钮，旧错误在重试时隐藏，重试成功；主区无「导入已有路线」，routeModel-only JSON 被拒绝、单趟 Trip 导入成功；加速时钟下持续流式 2.77 秒（等效超过 120 秒空闲阈值）未误超时；超时空闲/总预算单测 4/4，SSE 活动回调回归通过。详见第 5 节本批行与专项 QA 记录。
-- 不在范围：不改模型服务商协议、不处理 DSML 原始工具标记遗留问题、不引入依赖；不重写导入/导出备份格式；不触碰用户正在使用的正常 Safari 数据。
-- 约束条件：不覆盖前序修复；不引入构建工具或第三方依赖；用户已授权提交、推送和部署 GitHub Pages；真实模型验证只在临时 Trip 或独立测试环境进行，不读取/输出 API Key。
+- 目标：检查 GitHub 仓库 `zhangxw374/travel-tool-notes` 与 GitHub Pages 线上「行旅 · 工具手记」程序，确认仓库/CI/部署状态，并用独立浏览器复测关键流程，修复检查中确认的问题。
+- 当前交付状态：检查基线为 `735adc6`（资源版本 `20270102-1833`）；GitHub Actions Test 成功、Pages `built`、Issue/PR 为 0，线上文件与本地一致。本批修复提交 `3b689f4` 已推送 `origin/main` 与 `gh-pages`，Pages 构建成功并上线资源版本 `20270102-1905`，独立 Chromium 已在线复测；状态记录提交随后同步。
+- 本批验收标准与结果：
+  1. 修复「路线搜索达到工作量上限且没有旧方案」时的空状态主按钮：不再指向因已有 routeModel 而必然失败的 AI 生成入口，改为可用的本地「重新求解」。**通过**：线上注入合法 limited 行程，按钮点击后生成 1 个方案、solver 变 `solved`，无控制台错误。
+  2. 修复尚无路线模型时输入「重新求解」仍提示导入 routeModel-only JSON 的过期文案；改为先由 AI 根据条件生成路线。**通过**：线上新建临时行程后执行该指令，得到新提示，旧导入文案不再出现。
+  3. 前序能力不回归：创建/刷新/删除行程、无标题校验、提交条件后自动规划、内部指令隐藏、方案与核对渲染。**通过**。
+  4. GitHub 与线上依赖健康：Actions、Pages、线上资源版本/哈希、relay `/health`、搜索、天气、路线和 GitHub 设备码申请端点。**通过**（设备码仅验证申请，不做真实授权）。
+  5. 交付证据：Node 测试、语法检查、Chrome/WebKit 桌面/手机冒烟与 axe、Lighthouse、独立 Chromium 线上关键流程。**通过**。
+- 本批验证摘要：`npm test` 111/111（19 组）；`node --check` 通过；`check-web-project` 退出码 0，四组 HTTP 200、0 控制台/页面/请求/HTTP 错误、0 axe serious-critical，Lighthouse 0.78/1/1/1；线上 `web-smoke` 四组通过；线上模拟 AI 提交 3 天条件后自动请求 `get_route_model_guide → apply_route_model → final`，生成 1 个方案、`stage.day` 1–3、`planningAudit.complete=true`、页面无内部提示，控制台 0 错误；线上临时行程创建/刷新/删除正常。详见第 5 节本批行。
+- 不在范围：不处理真实模型 DSML 原始工具标记/偶发请求失败（延续已知未修复项），不改模型协议、relay、同步格式、求解器算法；不触碰用户正常 Safari 数据。
+- 约束条件：不引入构建工具或第三方依赖；保持前序 111 项测试；只改本次确认的两处界面行为及资源版本；用户已授权功能提交、推送和 GitHub Pages 部署。
 
 ## 2. 项目与基线
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
 - 复审报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md`（末节包含 UX-1～UX-11 的产品体验专查）
-- 接手基线 / 当前分支：`main`、`origin/main`、`gh-pages` 接手时均为 `3ee09a2`；前序提交 `dbc935f`、`c93a115`、`e5fff7c`、`9b4ef5d` 与本批功能提交 `ac0d9d9` 已推送到 `origin/main` 与 `origin/gh-pages`；Pages 从 `gh-pages` 根目录部署，本批状态记录随后同步
+- 接手基线 / 当前分支：`main`、`origin/main`、`gh-pages` 当前均为 `3b689f4`；检查基线为 `735adc6`；此前 `ac0d9d9`（自动规划）等提交均已推送。Pages 从 `gh-pages` 根目录部署。
 - 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 确定性求解器/条件核对器；`assets/sync.js` Web Crypto + GitHub Gist；`relay/server.mjs` 可选 Node.js 中转
 - 入口 / 启动方式：`python3 -m http.server 8899 --bind 127.0.0.1 --protocol HTTP/1.1`，打开 `http://127.0.0.1:8899/`；中转 `PORT=8080 node relay/server.mjs`。README 的本地预览命令绑定回环并使用 HTTP/1.1。
 - 测试命令：`npm test`（Node 22，无第三方依赖，当前 **111 项**，测试文件 19 组）；交付前运行 `node scripts/check-web-project.mjs` 本地门禁
-- 当前资源版本：`20270102-1833`；`index.html` 与 `assets/app.js`、`assets/sync.js`、`assets/trip-export.js` 的模块导入已同步；新增 `assets/route-plan.js`、`assets/ai-timeout.js` 并加入导入和语法检查；前序 `assets/sessions.js`、`assets/plans.js`、`assets/gaps.js`、`assets/evidence.js`、`assets/route-edit.js`、`assets/day-time.js`、`assets/trip-export.js` 保持；`assets/models.js` 的 `chatTurn` 新增 `onActivity` 回调（含 SSE 活动）
-- 本批修改前基线：`npm test` 100/100（17 组）；新增 `tests/route-plan.test.mjs` 4 项、`tests/ai-timeout.test.mjs` 4 项、`tests/models.test.mjs` 1 项、语法检查 2 个模块，当前 111/111（19 组）。
+- 当前资源版本：`20270102-1905`；`index.html` 与 `assets/app.js`、`assets/sync.js`、`assets/trip-export.js` 的模块导入已同步；`assets/route-plan.js`、`assets/ai-timeout.js` 及前序各模块保持；本批仅改 `assets/app.js` 两处界面逻辑和版本引用，其余 JS 行为未动。
+- 本批修改前基线：`npm test` 111/111（19 组）通过；线上 `web-smoke` 四组通过；本批不新增测试文件，沿用 111 项测试与浏览器回归。
 
 ## 3. 当前计划与进度
 
+- 已完成——GitHub 线上健康检查与两处修复（当前，2027-01-02）：
+  - 仓库与部署：`main`/`gh-pages` 在检查前均为 `735adc6`；GitHub Actions `Test` 两次均 success，`pages build and deployment` success；Pages 最新构建 `built`、来源 `gh-pages`、`https_enforced=true`；Issue 与 PR 均为 0；线上 `index.html` 含 5 处 `v=20270102-1833`，核心静态文件与本地哈希一致；relay `/health` 200，`/api/search`、`/api/weather?location=...`、`/api/map/route` 200，`/api/github/device/start` 200（未完成真实授权）。
+  - 线上复现问题 1：向线上页面注入 `routeModel` + `solver.status='limited'` + 无 `plans` 的合法行程，配置模拟 AI 后空状态出现「重新生成路线并求解」（`data-action="plan-route"`）；点击仅 toast「当前行程无法再生成路线方案，请检查条件或配置。」，因为 `canGenerateRoutePlan` 对有 `routeModel` 的行程返回 false；同一状态用输入框「重新求解」可成功。根因是 `renderPlans` 的 limited 分支复用了只能用于无路线模型状态的 `renderPlanStartActions()`。
+  - 修复 1：`assets/app.js` 的 limited 分支改为直接渲染本地快捷指令按钮 `<button data-action="quick-command" data-command="重新求解">重新求解</button>`；不改变 `canGenerateRoutePlan` 的保护，不自动覆盖已有 routeModel。
+  - 线上复现问题 2：新建无 routeModel 的行程后输入「重新求解」，回复仍为「这趟旅行还没有路线模型。可以在「导入」里粘贴包含 routeModel 的 JSON。」，与当前已移除 routeModel-only JSON 导入不一致。
+  - 修复 2：`solveTrip` 的无 routeModel 提示改为「这趟旅行还没有路线模型。请先让 AI 根据条件生成路线，然后再重新求解。」。
+  - 资源版本由 `20270102-1833` 升至 `20270102-1905`：`index.html`、`assets/app.js`、`assets/sync.js`、`assets/trip-export.js` 的 `?v=` 引用同步。
+  - 修复后验证：本地 Chrome 注入 limited 状态，按钮文案「重新求解」、点击后 1 个方案且 solver `solved`，控制台 0 错误；本地新建行程后「重新求解」显示新提示；线上部署后同样复测通过。
+  - 提交与部署：功能提交 `3b689f4`（`Fix limited search retry and stale route guidance`）已推送 `origin/main` 与 `origin/gh-pages`（两者同为 `3b689f4`）；Pages 构建 `built`（2027-01-02T11:06:59Z），线上 `index.html` 引 `v=20270102-1905`；Actions `Test` 两次 success，`pages build and deployment` success。
+  - 线上回归：独立 Chromium 对线上新版复测空标题校验、创建「线上检查-临时」、刷新后保留、搜索/缺省提示、删除行程；路由级模拟 AI 复测 3 天自动规划（`days=3`、`stage.day=[1,2,3]`、1 plan、审计 pass、页面无隐藏指令），均 0 控制台错误；DSML 模拟文本仍原样显示（已知未修复项，本次未改协议）。
 - 已完成——UX 第一批：无 Key 的“查看示例/导入已有路线”入口、示例幂等载入、方案 A/B 选择联动行程/地图/指标/核对/持久化与旧数据回退；新增 `assets/plans.js` 与 3 项 Node 测试。
 - 已完成——UX 第二批：`verified` 显示为“已附来源”，证据可点 URL 来源；待核实 KPI 包含未决缺口 + 未核实证据；人工确认可撤销，徽标/摘要区分系统自动项与用户自行确认；模型 prompt 要求直接查阅来源才标 verified。
 - 已完成——UX 第三批：缺口页可填写处理说明并标记解决，已解决可重新打开；安全/持久化/焦点、阻塞缺口 replan 标记、AI pending 时禁用；新增 `assets/gaps.js` 与 3 项 Node 测试。
@@ -41,7 +49,7 @@
 - 已完成——UX 第八批：行程页“调整时间”，按日期分组平移当天所有事件并保留时长/“左右”后缀；只修改当前方案，核对有效时重算核对，支持还原；新增 `assets/day-time.js` 与 3 项 Node 测试。
 - 已完成——UX 第九批：窄屏方案比较卡排在核对卡之前，完整核对日志收进默认折叠的“核对详情”；确认/撤销后保持展开与焦点；窄屏标签、编辑条件、确认按钮等提升到 44px。
 - 已完成——UX 第十批：结果卡增加“复制行程文本 / 下载 Markdown / 打印 / PDF”；顶栏增加“查看结果”，选中带结果行程/载入示例时自动定位；新增 `assets/trip-export.js` 与 3 项 Node 测试。
-- 已完成——UX 第十一批（当前）：
+- 已完成——UX 第十一批：
   - `assets/evidence.js` 新增 `deleteTripEvidence(trip, evidenceId, evidenceIndex)`：按 ID 或索引定位、只 `splice` 目标、返回 `removed` 和 `index`；找不到或 Trip 缺失返回失败；新增 `tests/evidence.test.mjs` 删除用例（按 ID、按索引回退、缺失、空 Trip）。
   - `assets/app.js` 的 `renderEvidence` 在每条证据的“编辑”旁增加“删除”，通过 `data-action="delete-evidence"`、证据 ID/索引定位，AI pending 时与编辑一样禁用。
   - 新增 `#evidence-delete-dialog`：`aria-labelledby`/`aria-describedby`、说明文字、取消/“删除这条证据”按钮；打开时默认聚焦取消，不删除任何数据。
@@ -89,7 +97,7 @@
   - 部署：`e5fff7c` 已推送 `main` 与 `gh-pages`；Pages 最新构建为 `e5fff7c`、状态 `built`（2027-01-02T10:23:30Z）；线上 `index.html`、`app.js` 引用 `v=20270102-1815`，线上 `assets/sessions.js` 含三个导出函数。
   - 线上独立 Chromium：实际加载 `app.js?v=20270102-1815`。清空测试 profile 后左侧 0 项、空提示正确；填写“线上验收-临时 / 杭州”按 Enter 后左侧显示该标题并成为当前项；刷新后标题保留且空白占位不出现在左侧；清空测试 profile 后恢复空列表。测试未触碰用户正常 Safari 存储。
   - 用户正常 Safari：CUA 只读窗口枚举发现窗口当前显示已有正式行程且不在当前桌面；为避免打断用户或改变当前会话，没有激活、刷新或修改该窗口，也没有在其中复核本批界面。下次用户刷新或重新打开页面会加载 1815。
-- 已完成——规划流程与界面清理（当前）：
+- 已完成——规划流程与界面清理（前一批）：
   - 移除空白新对话的常驻 `chat-inline-submit` 提交栏、必填说明文案与外层重复提交按钮；`prepareNewTripForm` 中的隐藏对话框提交按钮仍保留给编辑场景。新增内嵌表单 `keydown`：单行 input 上 Enter 走 `requestSubmit()`，多行文本框 Enter 仍换行；空标题校验、草稿与移动端行为保持。
   - 侧栏 footer 改为四列 grid，四个操作 `white-space:nowrap`、居中且不收缩，本机保存状态独占第二行；在 320/360/390/568×320/900/1024/1440 复测标签均为 22×15.4px 单行，无横向溢出。
   - 新增 `assets/route-plan.js`：`canGenerateRoutePlan`/`shouldAutoStartRoutePlan` 决定仅在 AI ready、工具开启、正式 planning-only Trip 且无规划尝试标记时自动执行；`ROUTE_PLAN_INTERNAL_INSTRUCTION` 作为系统内部规则注入，`ROUTE_PLAN_USER_TEXT` 作为隐藏用户消息保存以保持对话历史；`hideSupersededRoutePlanErrors` 在重试替换前隐藏旧自动规划错误。
@@ -102,15 +110,26 @@
 
 ## 4. 改动范围
 
-- 本批修改文件：`PROJECT_STATE.md`、`README.md`、`assets/app.js`、`assets/models.js`、`assets/chat.css`、`assets/site.css`、`assets/sync.js`（仅版本号导入）、`assets/trip-export.js`（仅版本号导入）、`index.html`（资源版本与导入提示）、`tests/models.test.mjs`、`tests/syntax.test.mjs`。
-- 本批新增文件：`assets/route-plan.js`、`assets/ai-timeout.js`、`tests/route-plan.test.mjs`、`tests/ai-timeout.test.mjs`。
-- 未改动/未纳入本批：`assets/sessions.js`、`assets/ids.js`、`assets/plans.js`、`assets/gaps.js`、`assets/evidence.js`、`assets/route-edit.js`、`assets/day-time.js`、`assets/trip-export.js` 的业务逻辑、`assets/planner.js`、`assets/base.css`、`assets/models.js` 的服务商协议解析逻辑（仅增加 `onActivity` 回调）、relay 代码、`data/trips.json`；不处理 DSML 原始工具文本。
-- 回滚方式：撤回本批 diff 并删除四个新增文件，即可回到资源版本 `20270102-1815`、100 项测试与前序已上线行为。
+- 本批修改文件：`assets/app.js`（limited 分支按钮、无 routeModel 提示、模块 `?v=` 引用）、`assets/sync.js` 与 `assets/trip-export.js`（仅 `?v=` 引用）、`index.html`（`?v=` 引用）、`README.md`、`PROJECT_STATE.md`。
+- 本批新增文件：无。
+- 未改动/未纳入：`assets/planner.js`、`assets/models.js`、`assets/sync.js`/`assets/trip-export.js` 业务逻辑、`assets/route-plan.js`、`assets/ai-timeout.js`、`relay/`、`data/trips.json`、`tests/`；不处理真实模型 DSML 原始工具文本/瞬时请求失败或 `canGenerateRoutePlan` 的既有保护规则。
+- 回滚方式：回滚功能提交 `3b689f4`（以及状态记录提交）并把 `index.html`、`assets/*.js` 的 `?v=` 恢复为 `20270102-1833`；随后同步 `main` 与 `gh-pages` 并等待 Pages 重新构建。若只回滚状态记录，保留功能修复。
 
 ## 5. 验证证据
 
 | 检查项 | 命令或操作 | 结果 | 证据 |
 |---|---|---|---|
+| 本批 GitHub 仓库/CI/Pages 检查 | `gh run list`、`gh api .../pages/builds/latest`、`git ls-remote` | 通过 | 检查前 main/gh-pages 均 `735adc6`；Actions Test 两次 success；Pages built；Issue/PR 0；relay `/health`、search/weather/map/device-start 均 200 |
+| 本批修改前基线 | `npm test`（`735adc6`）；线上 `web-smoke` | 通过 | 111/111（19 组）；线上四组 200、0 错误、0 axe serious-critical |
+| 本批问题 1 复现（修复前） | 线上注入合法 `routeModel`+`limited`+无 plans 行程，点击空状态 `plan-route` 按钮 | 已复现 | 按钮「重新生成路线并求解」；toast「当前行程无法再生成路线方案，请检查条件或配置。」；同一状态输入框「重新求解」成功 |
+| 本批修复 1（本地/线上） | 点击新的本地「重新求解」按钮 | 通过 | 生成 1 个方案、solver `solved`、方案核对通过；0 控制台错误 |
+| 本批问题 2 复现与修复（本地/线上） | 新建无 routeModel 行程后输入「重新求解」 | 通过 | 修复前提示导入 routeModel-only JSON；修复后提示「这趟旅行还没有路线模型。请先让 AI 根据条件生成路线，然后再重新求解。」 |
+| 本批完整测试 | `node --check assets/app.js assets/sync.js assets/trip-export.js`；`npm test` | 通过 | 语法 0 退出；111/111（19 组），0 失败 |
+| 本批交付门禁 | `node scripts/check-web-project.mjs projects/travel-planner-web --url http://127.0.0.1:8899/ --out /tmp/ttn-check-fix-gate-20270102-1906 --audit --json` | 通过，退出码 0 | `/tmp/ttn-check-fix-gate-20270102-1906/web-gate.json`；四组 200/0 错误/0 axe；Lighthouse 0.78/1/1/1 |
+| 本批推送与 Pages | `git push origin main main:gh-pages`、`gh api .../pages/builds/latest` | 通过 | `3b689f4` 推送 main/gh-pages；Pages `built`（updated_at 2027-01-02T11:06:59Z）；Actions Test/pages deployment success |
+| 本批线上复测 | 独立 Chromium + 线上 GitHub Pages | 通过 | 加载 `app.js?v=20270102-1905`；limited 按钮点击生成方案；无路线提示更新；创建/刷新/删除 0 控制台错误；3 天自动规划 3 次工具链、1 plan、审计 pass、内部提示不出现 |
+| 本批线上冒烟 | `web-smoke https://zhangxw374.github.io/travel-tool-notes/ --browsers=chrome,webkit --views=desktop,mobile` | 通过 | `/tmp/ttn-github-live-smoke-after/report.json`；四组 200、0 console/page/request/http error、0 axe serious-critical |
+| 本批已知未修复 | 模拟 DSML 文本/真实模型历史 | 已知未修复 | 页面仍原样显示模型返回的 DSML 原始文本；真实模型偶发网络类失败仍为历史记录，本批未改协议 |
 | 接手基线 | `npm test` at `3ee09a2` | 通过 | 69/69；`/tmp/ttn-baseline-20270102.txt` |
 | 本批修改前基线 | `npm test`（版本 1815） | 通过 | 100/100，17 组；`/tmp/ttn-planning-ux-baseline-tests.txt` |
 | 上一批会话纯逻辑 | `node --test tests/sessions.test.mjs` | 通过 | 3/3；`/tmp/ttn-ux-sidebar-sessions-tests.txt` |
@@ -159,6 +178,10 @@
 
 ## 6. 未验证项、假设与残余风险
 
+- 本批（线上检查）未使用真实模型 API Key，只用路由级模拟 OpenAI 兼容响应验证自动规划；真实 Macaron/deepseek-flash 的 DSML 原始工具标记与偶发请求失败仍是已知未修复项，不应当作已修复。
+- 本批 limited 状态通过向线上页面注入合法 `routeModel`/solver 状态复现，未用真实复杂路线触发 200 万节点上限；`renderPlans` 各分支的布局只用本地门禁和线上独立 Chromium 覆盖，未重做完整 22 视口矩阵。
+- GitHub 设备码端点仅验证 `device/start` 返回 200，未完成真实用户授权；真实 Gist 写入/读取未在本批复测；relay 以外的第三方服务只做了只读查询。
+- 本批未访问、刷新或修改用户正常 Safari 窗口/本机用户数据；线上复测为独立 Chromium context；测试脚本与报告均在 `/tmp`，不进入仓库。
 - AI pending 的禁用测试使用替换 `window.fetch` 为永不 resolve 的 Promise 模拟；原生 Safari 已确认按钮禁用、停止后恢复，但未在 pending 时强行调用处理函数验证拒绝路径。用户真实 Safari 上另做了真实模型路线生成、问答、工具写入和撤销。
 - 删除不可撤销：没有回收站/撤销删除，也没有批量删除；用户需要先自行导出整库备份。删除会清除 AI 撤销快照，这一行为符合当前数据保护策略。
 - 已在 macOS 原生 Safari 27.2（自动化实例）与用户正常 Safari 的线上页实测；没有新增/输出 API Key，没有使用 Gist；真实 Macaron/deepseek-flash 通过用户现有本机配置调用。未用真实 iPhone/iPad Safari、VoiceOver/NVDA、Firefox 或 Safari 最终打印对话框/PDF 输出验证。
@@ -178,6 +201,8 @@
 
 ## 7. 关键决策
 
+- 决策：`limited` 且无方案的空状态主按钮走本地「重新求解」快捷指令，不复用 `renderPlanStartActions()`；已有 `routeModel` 时不自动让 AI 覆盖路线模型，保持 `canGenerateRoutePlan` 保护。
+- 决策：无 routeModel 时的求解提示不再提已被移除的 routeModel-only JSON 导入，改为先用 AI 根据条件生成路线；不改变导入对完整备份/单趟 Trip 的支持。
 - 决策：删除证据采用带确认的不可撤销操作，只移除目标条目；不提供批量删除/回收站。删除前明确显示证据标题和影响，避免误删。
 - 决策：删除后焦点优先到下一条证据的编辑按钮，其次上一条；无剩余证据时聚焦“添加证据”，保持键盘操作连续性。
 - 决策：取消/Escape/遮罩关闭确认对话框时把焦点还给原“删除”按钮；确认路径在重渲染后聚焦相邻编辑按钮。
@@ -204,15 +229,19 @@
 
 ## 8. 待确认问题
 
-- 本批已完成提交、推送、Pages 构建与独立 Chromium 线上验证；正常 Safari 用户窗口未强制刷新。是否继续处理下面两个真实模型遗留问题？
+- 本批 GitHub 线上检查与两处修复已完成并部署；真实模型 DSML 原始工具标记/偶发请求失败、AI onboarding、`.ics`/分享链接、删除撤销/回收站等前序待办仍在，需另起任务。
 - 真实模型 DSML 原始工具标记（含未执行的 `add_gap`）与一次瞬时请求失败需要如何处理？建议作为单独的模型协议兼容任务：解析/隐藏并补真实模型回归，而不是把这次失败当作已修复。
 - 是否需要为证据删除提供撤销/回收站，或批量删除？当前先完成带确认的单条删除闭环。
 - 下一批 UX 优先级：AI onboarding、`.ics`/分享链接、结果卡被聊天历史压制（UX-11 已部分处理）、真实用户测试？
 
 ## 9. 相关文档与链接
 
+- 本批交付门禁：`/tmp/ttn-check-fix-gate-20270102-1906/web-gate.json`
+- 本批线上冒烟：`/tmp/ttn-github-live-smoke-after/report.json`
+- 本批线上复测 JSON：`/tmp/ttn-after-limited.json`、`/tmp/ttn-after-interact.json`、`/tmp/ttn-after-autoplan.json`
+- 本批测试脚本（临时）：`/tmp/ttn-live-limited.cjs`、`/tmp/ttn-live-interact.cjs`、`/tmp/ttn-live-autoplan.cjs`
 - 复审报告与 UX 专查：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md`
-- 项目 README：`README.md`（已更新本批自动规划、提交栏移除、侧栏布局、内部提示隐藏、超时预算、路线导入移除、`route-plan`/`ai-timeout` 模块、111 项测试，以及前序会话列表、Safari 多设备、证据删除、导出/打印、屏幕核对、时间调整、路线编辑和草稿流程）
+- 项目 README：`README.md`（已更新本批线上健康检查与两处修复，并保留前序自动规划、提交栏移除、侧栏布局、内部提示隐藏、超时预算、路线导入移除、`route-plan`/`ai-timeout` 模块、111 项测试、Safari、证据、导出、路线编辑等记录）
 - 本批最终门禁报告：`/tmp/ttn-planning-ux-gate-20270102-184451/web-gate.json`
 - 本批测试日志：`/tmp/ttn-planning-ux-tests-final.txt`
 - 上一批最终门禁报告：`/tmp/ttn-ux-sidebar-gate-20270102-182017/web-gate.json`

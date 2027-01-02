@@ -8,10 +8,10 @@
   <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <!-- 发布静态资源时同步更新 ?v=...，避免 GitHub Pages 的缓存继续返回旧文件。 -->
-  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20270102-1247">
-  <link rel="stylesheet" href="./assets/base.css?v=20270102-1247">
-  <link rel="stylesheet" href="./assets/site.css?v=20270102-1247">
-  <link rel="stylesheet" href="./assets/chat.css?v=20270102-1247">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg?v=20270102-1749">
+  <link rel="stylesheet" href="./assets/base.css?v=20270102-1749">
+  <link rel="stylesheet" href="./assets/site.css?v=20270102-1749">
+  <link rel="stylesheet" href="./assets/chat.css?v=20270102-1749">
 </head>
 <body>
   <div id="app">
@@ -22,6 +22,7 @@
     </div>
   </div>
   <div id="toast-root" role="status" aria-live="polite"></div>
+  <div id="print-root" aria-hidden="true"></div>
 
   <dialog id="new-trip-dialog" class="sheet" aria-labelledby="new-trip-title">
     <div class="sheet-inner">
@@ -32,7 +33,7 @@
         </div>
         <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
       </div>
-      <p id="new-trip-intro" class="sheet-intro">填写你能确定的条件；不确定的可以留空，让 AI 在对话里追问或查证。这里只建立行程档案，不会复制或继承其他行程的日期、同行者、证据和路线。</p>
+      <p id="new-trip-intro" class="sheet-intro">填写你能确定的条件；不确定的可以留空。填写内容会自动暂存在本机，这里只建立行程档案，不会复制或继承其他行程的日期、同行者、证据和路线。</p>
       <form id="new-trip-form" novalidate>
         <label class="web-field">
           <span>行程名称</span>
@@ -89,7 +90,7 @@
             <input id="new-trip-budget-input" name="budget" maxlength="200" autocomplete="off" placeholder="例如：2 人共 3000 元">
           </label>
         </div>
-        <details class="web-more" open>
+        <details class="web-more">
           <summary>时间与交通（可选）</summary>
           <div class="web-form-grid">
             <label class="web-field">
@@ -230,6 +231,89 @@
       <div class="sheet-actions">
         <button type="button" class="web-btn" data-close>取消</button>
         <button type="button" class="web-btn web-btn-danger" id="confirm-delete-trip-btn" aria-describedby="delete-trip-text">删除这趟旅行</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="gap-dialog" class="sheet" aria-labelledby="gap-dialog-title" aria-describedby="gap-dialog-detail gap-error">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <div>
+          <div class="sheet-kicker">RESOLVE GAP</div>
+          <h2 id="gap-dialog-title" class="sheet-title">填写处理说明</h2>
+        </div>
+        <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
+      </div>
+      <p id="gap-dialog-detail" class="sheet-intro"></p>
+      <form id="gap-form" novalidate>
+        <label class="web-field">
+          <span>处理说明</span>
+          <textarea id="gap-resolution-input" name="resolution" rows="3" maxlength="400" required placeholder="例如：已电话确认并截图；可安排到周六上午"></textarea>
+        </label>
+        <p id="gap-error" class="web-form-error" role="alert"></p>
+        <div class="sheet-actions">
+          <button type="button" class="web-btn" data-close>取消</button>
+          <button type="submit" class="web-btn web-btn-primary">标记为已解决</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="evidence-dialog" class="sheet" aria-labelledby="evidence-dialog-title">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <div>
+          <div class="sheet-kicker">EVIDENCE</div>
+          <h2 id="evidence-dialog-title" class="sheet-title">添加证据</h2>
+        </div>
+        <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
+      </div>
+      <p class="sheet-intro">记录你查到的来源和结论。选“已附来源”时必须填写来源；状态是行程记录标注，不代表系统已独立核实。</p>
+      <form id="evidence-form" novalidate>
+        <label class="web-field">
+          <span>证据标题</span>
+          <input id="evidence-title-input" name="title" maxlength="160" autocomplete="off" required placeholder="例如：博物馆开放时间">
+        </label>
+        <label class="web-field">
+          <span>证据内容</span>
+          <textarea id="evidence-value-input" name="value" rows="3" maxlength="600" required placeholder="记下要核对的事实或结论"></textarea>
+        </label>
+        <label class="web-field">
+          <span>来源名称或网址</span>
+          <input id="evidence-source-input" name="source" maxlength="300" autocomplete="off" placeholder="例如：官网公告，或 https://…">
+        </label>
+        <label class="web-field">
+          <span>状态</span>
+          <select id="evidence-status-input" name="status">
+            <option value="user_confirmed">用户确认</option>
+            <option value="verified">已附来源</option>
+            <option value="third_party">第三方资料</option>
+            <option value="computed">计算得出</option>
+            <option value="unresolved">待核实</option>
+          </select>
+        </label>
+        <p id="evidence-error" class="web-form-error" role="alert"></p>
+        <div class="sheet-actions">
+          <button type="button" class="web-btn" data-close>取消</button>
+          <button type="submit" class="web-btn web-btn-primary">保存证据</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="evidence-delete-dialog" class="sheet" aria-labelledby="evidence-delete-title" aria-describedby="evidence-delete-text">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <div>
+          <div class="sheet-kicker">DELETE EVIDENCE</div>
+          <h2 id="evidence-delete-title" class="sheet-title">删除证据</h2>
+        </div>
+        <button type="button" class="sheet-close" data-close aria-label="关闭">×</button>
+      </div>
+      <p id="evidence-delete-text" class="sheet-intro"></p>
+      <div class="sheet-actions">
+        <button type="button" class="web-btn" data-close>取消</button>
+        <button type="button" class="web-btn web-btn-danger" id="confirm-delete-evidence-btn" aria-describedby="evidence-delete-text">删除这条证据</button>
       </div>
     </div>
   </dialog>
@@ -384,7 +468,7 @@
   </dialog>
 
   <noscript>这个页面需要 JavaScript 来显示行程、运行求解器并连接模型。</noscript>
-  <script type="module" src="./assets/app.js?v=20270102-1247"></script>
+  <script type="module" src="./assets/app.js?v=20270102-1749"></script>
   <script type="application/json" id="web-config">{"repo":"https://github.com/zhangxw374/travel-tool-notes","githubOAuthClientId":"Ov23li5uf0SgfK2B3Tn4"}</script>
 </body>
 </html>

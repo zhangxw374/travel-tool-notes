@@ -10,6 +10,12 @@ const files = [
   'assets/models.js',
   'assets/sync.js',
   'assets/ids.js',
+  'assets/plans.js',
+  'assets/gaps.js',
+  'assets/evidence.js',
+  'assets/route-edit.js',
+  'assets/day-time.js',
+  'assets/trip-export.js',
   'relay/server.mjs',
   'relay/guard.mjs',
 ];

@@ -1,4 +1,4 @@
-import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1247';
+import { auditPlanAgainstPlanning, shiftIsoDate, solveModel, validateRouteModel } from './planner.js?v=20270102-1749';
 import {
   MODEL_STORAGE_KEY,
   PROTOCOLS,
@@ -11,7 +11,7 @@ import {
   requiresApiKey,
   testModelConnection,
   testModelTools,
-} from './models.js?v=20270102-1247';
+} from './models.js?v=20270102-1749';
 import {
   SYNC_STORAGE_KEY,
   createSyncGist,
@@ -24,12 +24,26 @@ import {
   normalizeSyncConfig,
   syncEncryptionAvailable,
   updateSyncGist,
-} from './sync.js?v=20270102-1247';
-import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1247';
+} from './sync.js?v=20270102-1749';
+import { createTripId, isLegacyTripId, migrateLegacyTrips } from './ids.js?v=20270102-1749';
+import { currentPlanOf, planIdOf, selectTripPlan } from './plans.js?v=20270102-1749';
+import { findGap, reopenTripGap, resolveTripGap } from './gaps.js?v=20270102-1749';
+import { deleteTripEvidence, findEvidence, saveTripEvidence } from './evidence.js?v=20270102-1749';
+import {
+  canSkipStagePlace,
+  listSkippedPlaces,
+  moveAvailability,
+  moveStagePlace,
+  restoreStagePlace,
+  skipStagePlace,
+} from './route-edit.js?v=20270102-1749';
+import { dayGroupKey, groupStartTime, previewDayStartShift } from './day-time.js?v=20270102-1749';
+import { buildTripMarkdown, buildTripPrintHtml, tripExportFilename } from './trip-export.js?v=20270102-1749';
 
 const STORAGE_KEY = 'travel-tool-notes.state.v1';
 const AI_UNDO_KEY = 'travel-tool-notes.ai-undo.v1';
 const RECOVERY_KEY = 'travel-tool-notes.recovery.v1';
+const NEW_TRIP_DRAFT_KEY = 'travel-tool-notes.new-trip-draft.v1';
 const DEFAULT_REPO = 'https://github.com/zhangxw374/travel-tool-notes';
 const configText = document.getElementById('web-config')?.textContent || '{}';
 const config = (() => {
@@ -58,6 +72,22 @@ const renameTripError = document.getElementById('rename-trip-error');
 const deleteTripDialog = document.getElementById('delete-trip-dialog');
 const deleteTripText = document.getElementById('delete-trip-text');
 const deleteTripConfirmButton = document.getElementById('confirm-delete-trip-btn');
+const gapDialog = document.getElementById('gap-dialog');
+const gapForm = document.getElementById('gap-form');
+const gapDialogDetail = document.getElementById('gap-dialog-detail');
+const gapResolutionInput = document.getElementById('gap-resolution-input');
+const gapError = document.getElementById('gap-error');
+const evidenceDialog = document.getElementById('evidence-dialog');
+const evidenceForm = document.getElementById('evidence-form');
+const evidenceDialogTitle = document.getElementById('evidence-dialog-title');
+const evidenceTitleInput = document.getElementById('evidence-title-input');
+const evidenceValueInput = document.getElementById('evidence-value-input');
+const evidenceSourceInput = document.getElementById('evidence-source-input');
+const evidenceStatusInput = document.getElementById('evidence-status-input');
+const evidenceError = document.getElementById('evidence-error');
+const evidenceDeleteDialog = document.getElementById('evidence-delete-dialog');
+const evidenceDeleteText = document.getElementById('evidence-delete-text');
+const evidenceDeleteConfirmButton = document.getElementById('confirm-delete-evidence-btn');
 const syncDialog = document.getElementById('sync-dialog');
 const syncForm = document.getElementById('sync-form');
 const syncToken = document.getElementById('sync-token');
@@ -137,6 +167,14 @@ const AUDIT_STATUS_META = {
   partial: { label: '自动检查通过，仍需人工确认', tone: 'warn' },
 };
 
+function auditDisplayMeta(audit) {
+  const meta = AUDIT_STATUS_META[audit?.status] || { label: audit?.status || '未知', tone: 'neutral' };
+  if (audit?.status === 'pass' && Number(audit?.counts?.confirmed) > 0) {
+    return { label: '自动项通过，含人工确认', tone: 'brand' };
+  }
+  return meta;
+}
+
 const PLANNING_FIELD_NAMES = [
   'days',
   'origin',
@@ -165,7 +203,7 @@ const PLANNING_FORM_FIELD_NAMES = [...PLANNING_FIELD_NAMES, 'preferences'];
 const PLANNING_UPDATE_FIELD_NAMES = [...PLANNING_FORM_FIELD_NAMES, 'travelers'];
 
 const EVIDENCE_STATUS = {
-  verified: { label: '官方已核', tone: 'success' },
+  verified: { label: '已附来源', tone: 'brand' },
   user_confirmed: { label: '用户确认', tone: 'brand' },
   computed: { label: '计算得出', tone: 'neutral' },
   third_party: { label: '第三方', tone: 'warn' },
@@ -177,6 +215,9 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
 let workspace = null;
 let selectedTripId = null;
 let activeTab = 'plans';
+let itineraryEditing = false;
+let itineraryTimeEditing = false;
+let auditDetailsOpen = false;
 let sidebarQuery = '';
 const narrowLayoutQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 900px)') : null;
 let sidebarOpen = narrowLayoutQuery ? !narrowLayoutQuery.matches : true;
@@ -213,6 +254,10 @@ let speakingMessageId = null;
 let renameTripId = null;
 let deleteTripId = null;
 let editingTripId = null;
+let sampleLoading = false;
+let resolvingGap = null;
+let editingEvidence = null;
+let deletingEvidence = null;
 const pendingAi = new Map();
 const AI_REQUEST_TIMEOUT_MS = 120000;
 const AI_TEST_TIMEOUT_MS = 45000;
@@ -659,6 +704,9 @@ function ensureFreshConversation() {
   workspace.activeTripId = fresh.id;
   selectedTripId = fresh.id;
   activeTab = 'plans';
+  itineraryEditing = false;
+  itineraryTimeEditing = false;
+  auditDetailsOpen = false;
   sidebarQuery = '';
   if (isNarrow()) sidebarOpen = false;
   return fresh;
@@ -666,6 +714,9 @@ function ensureFreshConversation() {
 
 function startNewConversation() {
   if (!workspace) return;
+  itineraryEditing = false;
+  itineraryTimeEditing = false;
+  auditDetailsOpen = false;
   const current = currentTrip();
   if (current && isFreshConversation(current)) {
     if (isNarrow() && sidebarOpen) {
@@ -751,7 +802,7 @@ function currentPlanningConfirmationKeys(trip) {
   if (!saved || typeof saved !== 'object' || !trip.planning) return new Set();
   if (saved.planningSignature !== JSON.stringify(trip.planning)) return new Set();
   if (saved.modelSignature !== JSON.stringify(trip.routeModel ?? null)) return new Set();
-  if (saved.date !== trip.date || saved.planId !== trip.recommendedPlanId) return new Set();
+  if (saved.date !== trip.date || saved.planId !== planIdOf(trip)) return new Set();
   return new Set(Array.isArray(saved.keys) ? saved.keys : []);
 }
 
@@ -799,7 +850,7 @@ function applyPlanningConfirmations(trip, audit) {
 function currentPlanningAudit(trip) {
   const audit = trip?.planningAudit;
   if (!audit || !trip.planning || trip.replanRequested) return null;
-  if (audit.planId !== trip.recommendedPlanId || audit.date !== trip.date) return null;
+  if (audit.planId !== planIdOf(trip) || audit.date !== trip.date) return null;
   if (audit.planningSignature !== JSON.stringify(trip.planning)) return null;
   if (audit.modelSignature !== JSON.stringify(trip.routeModel ?? null)) return null;
   return applyPlanningConfirmations(trip, audit);
@@ -932,6 +983,12 @@ function normalizeTrip(raw) {
   trip.recommendedPlanId = typeof raw.recommendedPlanId === 'string'
     ? raw.recommendedPlanId
     : (recommended?.id ?? null);
+  trip.selectedPlanId = planIdOf(trip) || null;
+  const selectedPlan = currentPlanOf(trip);
+  if (selectedPlan) {
+    if (Array.isArray(selectedPlan.itinerary)) trip.itinerary = selectedPlan.itinerary;
+    if (Number.isFinite(selectedPlan.points)) trip.pointsCovered = selectedPlan.points;
+  }
   trip.replanRequested = Boolean(raw.replanRequested);
   trip.updatedAt = typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : new Date().toISOString();
   return trip;
@@ -1529,23 +1586,25 @@ function renderConversationList() {
 function renderPlanStartActions() {
   const ai = aiDisplayInfo();
   const toolsEnabled = aiConfig?.toolsEnabled !== false;
-  const aiAction = ai.ready && toolsEnabled
+  const canGenerate = ai.ready && toolsEnabled;
+  const aiAction = canGenerate
     ? `<button type="button" class="web-btn web-btn-primary" data-action="quick-command" data-command="请根据当前行程的全部条件生成可行的 routeModel，为多日阶段标注 day，运行本地求解器，并根据 planningAudit 修正未通过项；确认 complete 后才汇报完成。">让 AI 生成路线并求解</button>`
     : ai.ready
       ? '<button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button>'
       : '<button type="button" class="web-btn" data-action="model-settings">配置 AI 模型</button>';
-  return `<div class="tp-empty-actions">${aiAction}</div>`;
+  const importAction = `<button type="button" class="web-btn${canGenerate ? '' : ' web-btn-primary'}" data-action="import" title="导入已有 Trip 或路线模型 JSON，无需配置 AI">导入已有路线</button>`;
+  return `<div class="tp-empty-actions">${aiAction}${importAction}</div>`;
 }
 
 function renderBlankConversationActions() {
   const ai = aiDisplayInfo();
   const toolsEnabled = aiConfig?.toolsEnabled !== false;
   const modelAction = !ai.ready
-    ? '<div class="tp-empty-actions"><button type="button" class="web-btn" data-action="model-settings">配置 AI 模型</button></div>'
+    ? '<button type="button" class="web-btn" data-action="model-settings">配置 AI 模型</button>'
     : !toolsEnabled
-      ? '<div class="tp-empty-actions"><button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button></div>'
+      ? '<button type="button" class="web-btn" data-action="model-settings">开启 AI 工具</button>'
       : '';
-  return modelAction;
+  return `<div class="tp-empty-actions"><button type="button" class="web-btn web-btn-primary" data-action="load-sample" title="无需配置 AI，直接查看一份完整示例行程">查看示例行程</button><button type="button" class="web-btn" data-action="import" title="导入已有 Trip 或路线模型 JSON，无需配置 AI">导入已有路线</button>${modelAction}</div>`;
 }
 
 function renderPlanningAudit(trip) {
@@ -1562,7 +1621,7 @@ function renderPlanningAudit(trip) {
   <p class="tp-audit-summary">条件或路线模型已改动，当前方案尚未重新核对；请不要把下面的旧结果当成已经满足最新条件。</p>
 </div>`;
   }
-  const meta = AUDIT_STATUS_META[audit.status] || { label: audit.status, tone: 'neutral' };
+  const meta = auditDisplayMeta(audit);
   const counts = audit.counts || {};
   const summary = audit.status === 'fail'
     ? `${counts.fail || 0} 项未满足，${counts.unverified || 0} 项无法验证，${counts.pass || 0} 项通过。`
@@ -1570,14 +1629,14 @@ function renderPlanningAudit(trip) {
       ? `${counts.unverified || 0} 项无法自动验证，${counts.pass || 0} 项通过。`
       : audit.status === 'partial'
         ? `自动检查 ${counts.pass || 0} 项通过；仍有 ${counts.manual || 0} 项需人工确认。`
-        : `自动检查 ${counts.pass || 0} 项全部通过。${counts.confirmed ? `另有 ${counts.confirmed} 项已由你人工确认。` : ''}`;
+        : `自动检查 ${counts.pass || 0} 项全部通过。${counts.confirmed ? `另有 ${counts.confirmed} 项由你自行确认（非系统验证）。` : ''}`;
   const checks = (audit.checks || []).map((item) => {
     const mark = item.confirmed || item.status === 'pass' ? '✓' : item.status === 'fail' ? '✕' : '?';
     const statusLabel = item.confirmed ? '已人工确认' : item.status === 'pass' ? '通过' : item.status === 'fail' ? '未满足' : '无法验证';
     const action = item.status === 'unverified'
       ? (item.confirmed
-        ? '<span class="tp-audit-confirmed">已人工确认</span>'
-        : `<button type="button" class="tp-audit-confirm" data-action="confirm-audit-item" data-audit-key="check:${esc(item.id)}">确认已核对</button>`)
+        ? `<span class="tp-audit-confirmed">已人工确认</span><button type="button" class="tp-audit-confirm" data-action="unconfirm-audit-item" data-audit-key="check:${esc(item.id)}" aria-label="撤销对「${esc(item.label || '此项')}」的人工确认">撤销确认</button>`
+        : `<button type="button" class="tp-audit-confirm" data-action="confirm-audit-item" data-audit-key="check:${esc(item.id)}" title="仅表示你已自行核实，不代表系统已验证">我已自行核实</button>`)
       : '';
     return `
   <li class="tp-audit-item is-${esc(item.status)}${item.confirmed ? ' is-confirmed' : ''}">
@@ -1585,6 +1644,7 @@ function renderPlanningAudit(trip) {
     <div><strong>${esc(item.label || item.id || '')} · ${statusLabel}</strong><span class="tp-audit-detail">${esc(item.detail || '')}</span>${action}</div>
   </li>`;
   }).join('');
+  const manualCount = Array.isArray(audit.manual) ? audit.manual.length : 0;
   const remainingManual = Array.isArray(audit.manual) ? audit.manual.filter((item) => !item.confirmed).length : 0;
   const manual = Array.isArray(audit.manual) && audit.manual.length
     ? `
@@ -1594,25 +1654,34 @@ function renderPlanningAudit(trip) {
     <div class="tp-audit-manual-item${item.confirmed ? ' is-confirmed' : ''}">
       <span class="tp-audit-manual-text"><b>${esc(item.label || '')}</b>：${esc(item.value || '')}</span>
       ${item.confirmed
-        ? '<span class="tp-audit-confirmed">已人工确认</span>'
-        : `<button type="button" class="tp-audit-confirm" data-action="confirm-audit-item" data-audit-key="manual:${esc(item.id)}">确认已核对</button>`}
+        ? `<span class="tp-audit-confirmed">已人工确认</span><button type="button" class="tp-audit-confirm" data-action="unconfirm-audit-item" data-audit-key="manual:${esc(item.id)}" aria-label="撤销对「${esc(item.label || '此项')}」的人工确认">撤销确认</button>`
+        : `<button type="button" class="tp-audit-confirm" data-action="confirm-audit-item" data-audit-key="manual:${esc(item.id)}" title="仅表示你已自行核实，不代表系统已验证">我已自行核实</button>`}
     </div>`).join('')}
   </div>`
     : '';
   const advisory = Array.isArray(audit.advisory) && audit.advisory.length
     ? `<p class="tp-audit-advisory">偏好提示（不作为硬性条件自动核对）：${audit.advisory.map((item) => `${esc(item.label || '')}：${esc(item.value || '')}`).join('；')}</p>`
     : '';
-  return `
-<div class="tp-audit tp-audit-${esc(audit.status)}" role="status">
-  <div class="tp-audit-head">
-    <strong>条件核对 · 首选方案${audit.planId ? ` ${esc(audit.planId)}` : ''}</strong>
-    <span class="tp-chip tp-chip-${meta.tone}">${esc(meta.label)}</span>
-  </div>
-  <p class="tp-audit-summary">${esc(summary)}</p>
+  const detailsBody = `
   <ul class="tp-audit-list">${checks}</ul>
   ${manual}
   ${advisory}
-  <p class="tp-audit-note">核对只比较已填入的条件、路线模型与首选方案；时间与步行数按行程事件估算，未列出的体验和临时信息仍需核实。人工确认会在条件、日期或路线模型改变后失效。</p>
+  <p class="tp-audit-note">核对只比较已填入的条件、路线模型与当前方案；时间与步行数按行程事件估算，未列出的体验和临时信息仍需核实。人工确认仅是你自行核实的记录，不代表系统独立验证，并会在条件、日期、路线模型或方案改变后失效。</p>`;
+  const checkCount = Array.isArray(audit.checks) ? audit.checks.length : 0;
+  const details = isNarrow()
+    ? `<details class="tp-audit-details"${auditDetailsOpen ? ' open' : ''}>
+    <summary>核对详情（${checkCount} 项自动检查${manualCount ? `、${manualCount} 项人工确认` : ''}）</summary>
+    ${detailsBody}
+  </details>`
+    : detailsBody;
+  return `
+<div class="tp-audit tp-audit-${esc(audit.status)}" role="status">
+  <div class="tp-audit-head">
+    <strong>条件核对 · 当前方案${audit.planId ? ` ${esc(audit.planId)}` : ''}</strong>
+    <span class="tp-chip tp-chip-${meta.tone}">${esc(meta.label)}</span>
+  </div>
+  <p class="tp-audit-summary">${esc(summary)}</p>
+  ${details}
 </div>`;
 }
 
@@ -1650,12 +1719,23 @@ function renderPlans(trip, macau) {
 
   const currentAudit = currentPlanningAudit(trip);
   const auditCurrent = Boolean(currentAudit);
+  const selectedPlanId = planIdOf(trip);
+  const canSelectPlan = trip.plans.length > 1 && !pendingAi.has(trip.id);
+  const auditHtml = renderPlanningAudit(trip);
+  const plansHtml = `
+  <div class="tp-plans">
+    ${trip.plans.map((plan) => renderPlanCard(
+      plan,
+      macau,
+      auditCurrent,
+      plan.id === selectedPlanId ? currentAudit : plan.planningAudit,
+      plan.id === selectedPlanId,
+      canSelectPlan,
+    )).join('')}
+  </div>`;
   return `
 <section id="panel-plans" role="tabpanel" aria-label="方案">
-  ${renderPlanningAudit(trip)}
-  <div class="tp-plans">
-    ${trip.plans.map((plan) => renderPlanCard(plan, macau, auditCurrent, plan.id === trip.recommendedPlanId ? currentAudit : plan.planningAudit)).join('')}
-  </div>
+  ${isNarrow() ? `${plansHtml}${auditHtml}` : `${auditHtml}${plansHtml}`}
 </section>`;
 }
 
@@ -1668,7 +1748,7 @@ function finitePlanAmount(value) {
   return null;
 }
 
-function renderPlanCard(plan, macau, auditCurrent = false, planAudit = null) {
+function renderPlanCard(plan, macau, auditCurrent = false, planAudit = null, selected = false, canSelect = false) {
   const recommended = Boolean(plan.recommended);
   const stamp = recommended
     ? (macau
@@ -1692,15 +1772,19 @@ function renderPlanCard(plan, macau, auditCurrent = false, planAudit = null) {
   const tradeoffs = Array.isArray(plan.tradeoffs) && plan.tradeoffs.length
     ? `<p class="tp-plan-extra">取舍：${esc(plan.tradeoffs.join('；'))}</p>`
     : '';
-  const badges = Array.isArray(plan.badges) && plan.badges.length
-    ? `<div class="tp-badges">${plan.badges.map((item) => `<span class="tp-chip tp-chip-neutral">${esc(item)}</span>`).join('')}</div>`
+  const manualTimeBadge = plan.manualTimeShift ? '<span class="tp-chip tp-chip-warn">含手动时间调整</span>' : '';
+  const badges = manualTimeBadge || (Array.isArray(plan.badges) && plan.badges.length)
+    ? `<div class="tp-badges">${manualTimeBadge}${(Array.isArray(plan.badges) ? plan.badges : []).map((item) => `<span class="tp-chip tp-chip-neutral">${esc(item)}</span>`).join('')}</div>`
     : '';
-  const auditMeta = auditCurrent && planAudit ? AUDIT_STATUS_META[planAudit.status] : null;
+  const auditMeta = auditCurrent && planAudit ? auditDisplayMeta(planAudit) : null;
   const auditLine = auditMeta
     ? `<p class="tp-plan-audit"><span>条件核对</span><span class="tp-chip tp-chip-${auditMeta.tone}">${esc(auditMeta.label)}</span></p>`
     : '';
+  const selectAction = canSelect
+    ? `<div class="tp-plan-actions"><button type="button" class="web-btn${selected ? '' : ' web-btn-primary'}" data-action="select-trip-plan" data-plan-id="${esc(plan.id || '')}" aria-pressed="${selected}">${selected ? '当前查看' : '查看此方案'}</button></div>`
+    : '';
   return `
-<article class="tp-plan${recommended ? ' tp-plan-recommended' : ''}">
+<article class="tp-plan${recommended ? ' tp-plan-recommended' : ''}${selected ? ' tp-plan-selected' : ''}">
   <div class="tp-plan-head">
     <div>
       <div class="tp-plan-kicker">方案 ${esc(plan.id || '')}</div>
@@ -1718,20 +1802,40 @@ function renderPlanCard(plan, macau, auditCurrent = false, planAudit = null) {
   ${tradeoffs}
   ${badges}
   ${auditLine}
+  ${selectAction}
 </article>`;
 }
 
-function renderTimeline(itinerary) {
+function renderTimeline(itinerary, { editable = false, timeEditable = false, busy = false, routeModel = null, plan = null } = {}) {
   if (!Array.isArray(itinerary) || itinerary.length === 0) {
     return '<div class="tp-empty">暂无逐时行程。</div>';
   }
-  const renderStep = (step) => {
+  const entries = itinerary.map((step, index) => ({ step, index }));
+  const renderStep = ({ step }) => {
     const kind = String(step.kind || 'transfer').replace(/[^a-zA-Z0-9_-]/g, '') || 'transfer';
     const chips = [];
     if (step.stepsFromPrev !== undefined && step.stepsFromPrev !== null) {
       chips.push(`上一段约 ${esc(formatSteps(step.stepsFromPrev))} 步`);
     } else if (step.stepsAfter !== undefined && step.stepsAfter !== null) {
       chips.push(`之后约 ${esc(formatSteps(step.stepsAfter))} 步`);
+    }
+    let actions = '';
+    if (editable && step.kind === 'sight' && typeof step.placeId === 'string' && step.placeId) {
+      const move = moveAvailability(routeModel, plan, step.placeId);
+      if (move.ok) {
+        const stage = (Array.isArray(routeModel?.stages) ? routeModel.stages : [])
+          .find((item) => item.id === move.stageId);
+        const label = esc(step.title || '景点');
+        const hideUp = busy || !move.canUp;
+        const hideDown = busy || !move.canDown;
+        const canSkip = stage && canSkipStagePlace(routeModel, stage, step.placeId);
+        actions = `
+    <div class="tp-step-actions">
+      <button type="button" class="web-btn" data-action="move-route-place" data-place-id="${esc(step.placeId)}" data-direction="-1" aria-label="上移「${label}」"${hideUp ? ' disabled' : ''}>上移</button>
+      <button type="button" class="web-btn" data-action="move-route-place" data-place-id="${esc(step.placeId)}" data-direction="1" aria-label="下移「${label}」"${hideDown ? ' disabled' : ''}>下移</button>
+      ${canSkip ? `<button type="button" class="web-btn" data-action="skip-route-place" data-place-id="${esc(step.placeId)}" aria-label="跳过「${label}」"${busy ? ' disabled' : ''}>跳过</button>` : ''}
+    </div>`;
+      }
     }
     return `
 <li class="tp-step tp-step-${kind}">
@@ -1741,21 +1845,24 @@ function renderTimeline(itinerary) {
     <div class="tp-step-title">${esc(step.title || '')}</div>
     ${step.detail ? `<p class="tp-step-detail">${esc(step.detail)}</p>` : ''}
     ${chips.length ? `<span class="tp-step-steps">${chips.join(' · ')}</span>` : ''}
+    ${actions}
   </div>
 </li>`;
   };
   if (!itinerary.some((step) => Number.isInteger(step?.day) || step?.date)) {
-    return `<ol class="tp-timeline">${itinerary.map(renderStep).join('')}</ol>`;
+    const tools = timeEditable ? renderDayTimeTools(itinerary, 'other', '全部安排', { busy }) : '';
+    return `${tools}<ol class="tp-timeline">${entries.map(renderStep).join('')}</ol>`;
   }
   const groups = new Map();
-  for (const step of itinerary) {
+  for (const entry of entries) {
+    const step = entry.step;
     const day = Number.isInteger(step?.day) && step.day >= 1 ? step.day : null;
     const date = typeof step?.date === 'string' ? step.date : '';
-    const key = day ? `day-${day}` : (date ? `date-${date}` : 'other');
-    if (!groups.has(key)) groups.set(key, { day, date, items: [] });
+    const key = dayGroupKey(step);
+    if (!groups.has(key)) groups.set(key, { key, day, date, items: [] });
     const group = groups.get(key);
     if (!group.date && date) group.date = date;
-    group.items.push(step);
+    group.items.push(entry);
   }
   const ordered = [...groups.values()].sort((left, right) => {
     if (left.day !== null && right.day !== null) return left.day - right.day;
@@ -1767,24 +1874,59 @@ function renderTimeline(itinerary) {
     const title = group.day === null ? '其他安排' : `第 ${group.day} 天`;
     const weekday = weekdayLabel(group.date);
     const dateLabel = group.date ? `${group.date}${weekday ? ` ${weekday}` : ''}` : '';
+    const tools = timeEditable ? renderDayTimeTools(itinerary, group.key, title, { busy }) : '';
     return `
 <section class="tp-day-group" aria-label="${esc(`${title}${dateLabel ? ` · ${dateLabel}` : ''}`)}">
   <h3 class="tp-day-heading">
     <span class="tp-day-title">${esc(title)}</span>
     ${dateLabel ? `<time class="tp-day-date" datetime="${esc(group.date)}">${esc(dateLabel)}</time>` : ''}
   </h3>
+  ${tools}
   <ol class="tp-timeline">${group.items.map(renderStep).join('')}</ol>
 </section>`;
   }).join('')}</div>`;
 }
 
-function renderEvidence(evidence) {
+function renderDayTimeTools(itinerary, groupKey, label, { busy = false } = {}) {
+  const current = groupStartTime(itinerary, groupKey);
+  if (!current) return '';
+  const safeLabel = esc(label);
+  return `
+<div class="tp-day-time-edit">
+  <label class="tp-day-start">
+    <span>开始时间</span>
+    <input type="time" value="${esc(current)}" data-day-start-input="${esc(groupKey)}" aria-label="${safeLabel}开始时间"${busy ? ' disabled' : ''}>
+  </label>
+  <button type="button" class="web-btn" data-action="apply-itinerary-day-start" data-day-key="${esc(groupKey)}" aria-label="应用${safeLabel}开始时间"${busy ? ' disabled' : ''}>应用时间</button>
+</div>`;
+}
+
+function renderSkippedRoutePlaces(skipped, { editable = false, busy = false } = {}) {
+  if (!Array.isArray(skipped) || skipped.length === 0) return '';
+  return `
+<section class="tp-route-skipped" aria-label="已跳过景点">
+  <div class="tp-route-skipped-head">
+    <strong>已跳过景点</strong>
+    <span>${skipped.length} 个</span>
+  </div>
+  <ul>
+    ${skipped.map((item) => `
+    <li>
+      <span>${esc(item.name)} <small>${esc(item.stageLabel)}</small></span>
+      ${editable ? `<button type="button" class="web-btn" data-action="restore-route-place" data-stage-id="${esc(item.stageId)}" data-place-id="${esc(item.placeId)}" aria-label="恢复「${esc(item.name)}」"${busy ? ' disabled' : ''}>恢复</button>` : ''}
+    </li>`).join('')}
+  </ul>
+  ${editable ? '' : '<p>进入「编辑路线」后可恢复。</p>'}
+</section>`;
+}
+
+function renderEvidence(evidence, { busy = false } = {}) {
   if (!Array.isArray(evidence) || evidence.length === 0) {
     return '<div class="tp-empty">还没有来源记录。</div>';
   }
   return `
 <div class="tp-evidence">
-  ${evidence.map((item) => {
+  ${evidence.map((item, index) => {
     const meta = EVIDENCE_STATUS[item?.status] || { label: '未知', tone: 'neutral' };
     return `
 <article class="tp-evidence-item">
@@ -1793,20 +1935,27 @@ function renderEvidence(evidence) {
     <span class="tp-chip tp-chip-${meta.tone}">${esc(meta.label)}</span>
   </div>
   <p class="tp-evidence-value">${esc(item?.value || '')}</p>
-  <p class="tp-evidence-source">来源：${esc(item?.source || '未写来源')}${item?.checked ? ` · ${esc(item.checked)}` : ''}</p>
+  <p class="tp-evidence-source">来源：${linkifyText(item?.source || '未写来源')}${item?.checked ? ` · ${esc(item.checked)}` : ''}</p>
+  <div class="tp-evidence-actions">
+    <button type="button" class="web-btn" data-action="edit-evidence" data-evidence-id="${esc(item?.id || '')}" data-evidence-index="${index}"${busy ? ' disabled' : ''}>编辑</button>
+    <button type="button" class="web-btn" data-action="delete-evidence" data-evidence-id="${esc(item?.id || '')}" data-evidence-index="${index}" aria-label="删除证据「${esc(item?.title || '')}」"${busy ? ' disabled' : ''}>删除</button>
+  </div>
 </article>`;
   }).join('')}
 </div>`;
 }
 
-function renderGaps(gaps) {
+function renderGaps(gaps, { busy = false } = {}) {
   if (!Array.isArray(gaps) || gaps.length === 0) {
     return '<div class="tp-empty">没有待核实项。</div>';
   }
   return `
 <div class="tp-gaps">
-  ${gaps.map((gap) => {
+  ${gaps.map((gap, index) => {
     const resolved = gap?.status === 'resolved';
+    const action = resolved
+      ? `<button type="button" class="web-btn" data-action="reopen-gap" data-gap-id="${esc(gap?.id || '')}" data-gap-index="${index}"${busy ? ' disabled' : ''}>重新打开</button>`
+      : `<button type="button" class="web-btn web-btn-primary" data-action="resolve-gap" data-gap-id="${esc(gap?.id || '')}" data-gap-index="${index}"${busy ? ' disabled' : ''}>${gap?.blocking === true ? '填写处理并解除阻塞' : '填写处理并标记已解决'}</button>`;
     return `
 <article class="tp-gap">
   <div class="tp-gap-head">
@@ -1817,17 +1966,14 @@ function renderGaps(gaps) {
   </div>
   ${gap?.detail ? `<p class="tp-gap-detail">${esc(gap.detail)}</p>` : ''}
   ${gap?.resolution ? `<p class="tp-gap-resolution">处理：${esc(gap.resolution)}</p>` : ''}
+  <div class="tp-gap-actions">${action}</div>
 </article>`;
   }).join('')}
 </div>`;
 }
 
 function preferredPlanOf(trip) {
-  const plans = Array.isArray(trip.plans) ? trip.plans : [];
-  return plans.find((plan) => plan && plan.id === trip.recommendedPlanId)
-    || plans.find((plan) => plan?.recommended)
-    || plans[0]
-    || null;
+  return currentPlanOf(trip);
 }
 
 function routeMapNode(trip, id) {
@@ -1943,7 +2089,7 @@ function renderRouteMap(trip) {
 <section id="panel-map" role="tabpanel" aria-label="地图">
   <div class="tp-empty tp-empty-guide">
     <strong>还没有可绘制的方案</strong>
-    <p>当前路线模型还没有求解结果。输入“重新求解”后即可查看首选方案的站点顺序。</p>
+    <p>当前路线模型还没有求解结果。输入“重新求解”后即可查看当前方案的站点顺序。</p>
   </div>
 </section>`;
   }
@@ -1985,9 +2131,9 @@ function renderRouteMap(trip) {
     : '';
   return `
 <section id="panel-map" role="tabpanel" aria-label="地图">
-  <p class="tp-section-note">路线示意图：站点按经纬度投影，连线和虚线只表示站点顺序与相对方位，不代表实际街道、步行距离或实时路况。首选方案：${esc(plan.name || plan.id || '')}。</p>
+  <p class="tp-section-note">路线示意图：站点按经纬度投影，连线和虚线只表示站点顺序与相对方位，不代表实际街道、步行距离或实时路况。当前方案：${esc(plan.name || plan.id || '')}。</p>
   <div class="tp-map-wrap">
-    <svg class="tp-route-map" viewBox="0 0 ${data.width} ${data.height}" role="img" aria-label="当前行程首选方案的站点路线示意图">
+    <svg class="tp-route-map" viewBox="0 0 ${data.width} ${data.height}" role="img" aria-label="当前行程所选方案的站点路线示意图">
       <rect class="tp-map-bg" x="0" y="0" width="${data.width}" height="${data.height}" rx="14"/>
       ${transferPaths}
       ${stagePaths}
@@ -2005,24 +2151,66 @@ function renderRouteMap(trip) {
 function artifactPanel(trip, macau) {
   if (activeTab === 'map') return renderRouteMap(trip);
   if (activeTab === 'itinerary') {
+    const currentPlan = currentPlanOf(trip);
+    const routeEditable = Boolean(
+      trip.routeModel
+      && currentPlan
+      && Array.isArray(currentPlan.itinerary)
+      && currentPlan.itinerary.length > 0
+      && Array.isArray(currentPlan.solver?.stageRoutes)
+      && currentPlan.solver.stageRoutes.length > 0,
+    );
+    const busy = pendingAi.has(trip.id);
+    const editing = routeEditable && itineraryEditing;
+    const timeEditable = Boolean(currentPlan && Array.isArray(currentPlan.itinerary) && currentPlan.itinerary.length > 0);
+    const timeEditing = timeEditable && itineraryTimeEditing && !editing;
+    const manualTime = Boolean(currentPlan?.manualTimeShift);
+    const skipped = listSkippedPlaces(trip.routeModel);
+    const skippedSection = renderSkippedRoutePlaces(skipped, { editable: editing, busy });
+    const toolbar = (routeEditable || timeEditable) ? `
+  <div class="tp-itinerary-toolbar">
+    ${routeEditable ? `<button type="button" class="web-btn" data-action="toggle-itinerary-edit" aria-pressed="${editing}"${busy ? ' disabled' : ''}>${editing ? '完成编辑' : '编辑路线'}</button>` : ''}
+    ${timeEditable ? `<button type="button" class="web-btn" data-action="toggle-itinerary-time-edit" aria-pressed="${timeEditing}"${busy ? ' disabled' : ''}>${timeEditing ? '完成调时' : '调整时间'}</button>` : ''}
+  </div>` : '';
+    const hint = editing
+      ? '<p class="tp-itinerary-hint">上移/下移或跳过景点会写入路线模型并立即重新求解；所有方案都会使用这个顺序，人工确认、AI 撤销和所有方案的手动时间调整都会失效。入口/出口景点不能移动或跳过。</p>'
+      : (timeEditing
+        ? '<p class="tp-itinerary-hint">调整某天开始时间会平移该天所有事件，保持游览时长不变；只影响当前方案，步数、费用和地图不变，条件核对按新时间重算。重新求解或路线编辑会按路线模型恢复时间；入口/出口与“左右”时间会保留。</p>'
+        : '');
+    const manualTimeBanner = manualTime ? `
+  <div class="tp-itinerary-manual" role="status">
+    <p><strong>已手动调整开始时间</strong>：只作用于当前方案；步数、费用和地图不变，条件核对按当前时间重算。重新求解或路线编辑会按路线模型恢复时间。</p>
+    <button type="button" class="web-btn" data-action="discard-itinerary-time-edits"${busy ? ' disabled' : ''}>还原时间</button>
+  </div>` : '';
+    const note = timeEditable
+      ? '需要调整某天开始时间时点「调整时间」；只影响当前方案并重算条件核对。需要改顺序或跳过景点时点「编辑路线」；会写入路线模型并立即重新求解。'
+      : (routeEditable
+        ? '需要改顺序或跳过景点时点「编辑路线」；改动会立即重新求解，步数、费用、地图和条件核对一起更新。'
+        : (Array.isArray(trip.itinerary) && trip.itinerary.length ? '当前方案缺少阶段顺序，暂不能手动调整。' : ''));
     return `
 <section id="panel-itinerary" role="tabpanel" aria-label="行程">
-  <p class="tp-section-note">时间均为计划值；逐日日期按出发日期与路线模型的 day 计算；步数按每步约0.7米估算。</p>
-  ${renderTimeline(trip.itinerary)}
+  <p class="tp-section-note">时间均为计划值；逐日日期按出发日期与路线模型的 day 计算；步数按每步约0.7米估算。${note}</p>
+  ${toolbar}
+  ${manualTimeBanner}
+  ${hint}
+  ${skippedSection}
+  ${renderTimeline(trip.itinerary, { editable: editing, timeEditable: timeEditing, busy, routeModel: trip.routeModel, plan: currentPlan })}
 </section>`;
   }
   if (activeTab === 'evidence') {
+    const evidenceBusy = pendingAi.has(trip.id);
     return `
 <section id="panel-evidence" role="tabpanel" aria-label="证据">
-  <p class="tp-section-note">每条事实保留来源与可信状态；未核实的内容不会写成确定结论。</p>
-  ${renderEvidence(trip.evidence)}
+  <p class="tp-section-note">证据状态是行程记录里的来源标注；“已附来源”不等于系统已独立核实，请点开来源自行核对。</p>
+  <div class="tp-evidence-toolbar"><button type="button" class="web-btn web-btn-primary" data-action="add-evidence"${evidenceBusy ? ' disabled' : ''}>添加证据</button></div>
+  ${renderEvidence(trip.evidence, { busy: evidenceBusy })}
 </section>`;
   }
   if (activeTab === 'gaps') {
     return `
 <section id="panel-gaps" role="tabpanel" aria-label="缺口">
-  <p class="tp-section-note">需要额外调查的问题；先在台账里查证，再把结果写回。</p>
-  ${renderGaps(trip.gaps)}
+  <p class="tp-section-note">需要额外调查的问题；先查证，再填写处理说明并标记已解决，或重新打开。</p>
+  ${renderGaps(trip.gaps, { busy: pendingAi.has(trip.id) })}
 </section>`;
   }
   return renderPlans(trip, macau);
@@ -2051,7 +2239,7 @@ function initialIntro(trip, hasPlans) {
       if (audit.status === 'unverified') return `当前模型可求解，共 ${trip.plans.length} 个方案，但有 ${audit.counts.unverified} 项条件无法自动验证。请人工核实或修正条件与模型。`;
       if (audit.status === 'partial') return `当前模型可求解，共 ${trip.plans.length} 个方案；自动检查项通过，但仍有 ${audit.counts.manual} 项需人工确认。`;
       return audit.counts.confirmed
-        ? `当前模型已求解，共 ${trip.plans.length} 个方案；条件核对通过，其中 ${audit.counts.confirmed} 项由你人工确认。`
+        ? `当前模型已求解，共 ${trip.plans.length} 个方案；自动检查项通过，另有 ${audit.counts.confirmed} 项由你自行确认（非系统验证）。`
         : `当前模型已求解，共 ${trip.plans.length} 个方案；硬性条件自动核对通过。`;
     }
     return `当前模型已求解，共 ${trip.plans.length} 个方案。`;
@@ -2060,7 +2248,7 @@ function initialIntro(trip, hasPlans) {
   return '这趟旅行目前只有基本条件，还没有可计算的路线模型。点击下方按钮，让 AI 根据当前条件生成路线模型并求解。';
 }
 
-function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) {
+function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps, openEvidence = 0) {
   const macau = isMacauTrip(trip);
   const pointsValue = hasPlans
     ? `${trip.pointsCovered ?? '—'} / ${trip.pointsTotal ?? '—'}`
@@ -2072,9 +2260,21 @@ function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) {
   const costValue = recommendedCost !== null
     ? `¥${esc(recommendedCost)}`
     : '—';
-  const gapNote = blockingGaps > 0 ? '有阻塞项待处理' : openGaps > 0 ? '均为非阻塞缺口' : '没有未决缺口';
+  const gapNote = blockingGaps > 0 ? '含阻塞缺口' : openGaps > 0 ? '有未决缺口' : '无未决缺口';
+  const pendingCount = openGaps + openEvidence;
   const tabButtons = TABS.map((tab) => `
 <button type="button" role="tab" aria-label="${esc(tab.label)}" data-tab="${tab.id}" class="tp-tab" aria-selected="${tab.id === activeTab}" tabindex="${tab.id === activeTab ? '0' : '-1'}">${esc(tab.label)}</button>`).join('');
+  const currentPlan = currentPlanOf(trip);
+  const hasItinerary = Boolean(currentPlan && Array.isArray(trip.itinerary) && trip.itinerary.length > 0);
+  const outputBar = hasItinerary ? `
+  <div class="tp-output-bar" role="group" aria-label="导出当前行程">
+    <span class="tp-output-label">带走当前方案</span>
+    <div class="tp-output-actions">
+      <button type="button" class="web-btn" data-action="copy-itinerary">复制行程文本</button>
+      <button type="button" class="web-btn" data-action="download-itinerary">下载 Markdown</button>
+      <button type="button" class="web-btn" data-action="print-itinerary">打印 / PDF</button>
+    </div>
+  </div>` : '';
 
   return `
 <div class="chat-result-card">
@@ -2083,12 +2283,12 @@ function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) {
     <div class="tp-kpi">
       <div class="tp-kpi-label">地图点</div>
       <div class="tp-kpi-value">${esc(pointsValue)}</div>
-      <div class="tp-kpi-note">首选方案覆盖</div>
+      <div class="tp-kpi-note">当前方案覆盖</div>
     </div>
     <div class="tp-kpi">
       <div class="tp-kpi-label">总步数</div>
       <div class="tp-kpi-value">${stepValue}</div>
-      <div class="tp-kpi-note">首选方案</div>
+      <div class="tp-kpi-note">当前方案</div>
     </div>
     <div class="tp-kpi">
       <div class="tp-kpi-label">人均合计</div>
@@ -2097,14 +2297,15 @@ function renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) {
     </div>
     <div class="tp-kpi">
       <div class="tp-kpi-label">待核实</div>
-      <div class="tp-kpi-value">${openGaps} 项</div>
-      <div class="tp-kpi-note">${gapNote}</div>
+      <div class="tp-kpi-value">${pendingCount} 项</div>
+      <div class="tp-kpi-note">${gapNote} · 待核实证据 ${openEvidence} 条</div>
     </div>
   </div>
   <div class="tp-toolbar chat-result-toolbar">
     <div class="tp-tabs" role="tablist" aria-label="行程视图">${tabButtons}</div>
     <div class="tp-meta"><span>状态更新 ${esc(formatDateTime(trip.updatedAt))}</span></div>
   </div>
+  ${outputBar}
   ${artifactPanel(trip, macau)}
 </div>`;
 }
@@ -2321,6 +2522,7 @@ function buildTripContext(trip) {
     solverStatus: trip.solver?.status || null,
     replanRequested: Boolean(trip.replanRequested),
     recommendedPlanId: trip.recommendedPlanId || null,
+    selectedPlanId: trip.selectedPlanId || planIdOf(trip),
     plans,
     itinerary,
     evidence,
@@ -2334,7 +2536,7 @@ function buildAiSystem(trip, { toolsEnabled = true } = {}) {
     ? [
       '你可以通过工具直接操作当前行程：查看状态与路线模型、新建或更新旅行、校验并导入路线模型、运行本地求解器、记录证据和缺口、切换结果视图；也可以使用 web_search 查询公开网页、get_weather 查询当前及未来最多 7 天天气、map_route 查询步行或驾车距离和预计时间。仅在用户明确要求，或为了完成当前请求确实必要时调用工具；不要擅自反复求解或覆盖路线模型。',
       '调用工具后，以工具返回的结果为准，不要声称未成功的操作已经完成。新建旅行后你会切换到新行程，后续工具作用于新行程。需要生成或修改 routeModel 时，先调用 get_route_model_guide 查看字段规范和当前模型。多日行程要为各阶段标注从 1 开始的 day，并让第 1 到 planning.days 天都有安排；出发日期和逐日日期由行程日期与 day 计算。',
-      '工具会真实修改用户浏览器里的本机数据。routeModel 里未经核实的坐标、开放时间、交通时间不要写成已核实，可用 add_gap 标出。需要核实外部信息时先搜索，搜索摘要不等于官方核实。',
+      '工具会真实修改用户浏览器里的本机数据。routeModel 里未经核实的坐标、开放时间、交通时间不要写成已核实，可用 add_gap 标出。需要核实外部信息时先搜索，搜索摘要不等于官方核实。记录证据时，只有你实际打开并核对了直接来源（官方页面、订票页或地图等）才可使用 verified，并在 source 写入可访问的名称或网址；搜索摘要或推测请用 third_party 或 unresolved。',
     ]
     : [
       '本页当前关闭了 AI 工具调用。你不能直接修改行程、导入路线模型、运行本地求解器或联网搜索；需要这些操作时，请让用户点击按钮或输入本地指令（重新求解、查看行程、新建旅行、导入、导出、帮助）。',
@@ -2564,7 +2766,7 @@ const AI_TOOLS = [
   },
   {
     name: 'add_evidence',
-    description: '给当前行程记录一条证据。status 必须如实反映来源：verified 需要提供可核对的官方来源；third_party 表示第三方；unresolved 表示待核实。没有核实过就不要标 verified。',
+    description: '给当前行程记录一条证据。status 必须如实反映来源：只有实际打开并核对了直接来源（官方页面、订票页或地图等）才可用 verified，且 source 必须写可访问的名称或网址；third_party 表示第三方资料；unresolved 表示待核实。搜索摘要或推测不能标 verified。',
     parameters: {
       type: 'object',
       properties: {
@@ -2658,13 +2860,16 @@ function tripStateForTool(trip) {
       costCnyPerPerson: plan?.costCnyPerPerson ?? null,
       costCnyGroup: plan?.costCnyGroup ?? null,
       summary: plan?.summary || '',
+      timeAdjusted: Boolean(plan?.manualTimeShift),
     })),
     itinerary: (Array.isArray(trip.itinerary) ? trip.itinerary : []).slice(0, 80),
+    itineraryTimeAdjusted: Boolean(currentPlanOf(trip)?.manualTimeShift),
     evidence: Array.isArray(trip.evidence) ? trip.evidence : [],
     gaps: Array.isArray(trip.gaps) ? trip.gaps : [],
     pointsTotal: trip.pointsTotal ?? 0,
     pointsCovered: trip.pointsCovered ?? 0,
     recommendedPlanId: trip.recommendedPlanId || null,
+    selectedPlanId: trip.selectedPlanId || planIdOf(trip),
     solverStatus: trip.solver?.status || null,
     replanRequested: Boolean(trip.replanRequested),
   };
@@ -2704,6 +2909,7 @@ function routeModelGuideText() {
     '- version 固定为 1。places 是 id → 地点的对象；每个地点至少包含 name、lat、lon、visitMinutes（非负数字）。可选 window: {opens, closes, lastEntry, closedWeekdays}，时间为 HH:MM，closedWeekdays 用 0-6（0 是周日）。',
     '- depots 是可选的出发点/住宿点对象，每项至少 name、lat、lon；depot id 不能和 place id 相同。',
     '- stages 是非空数组，每项必须有 id、label、entryNode（某个 place 或 depot 的 id）、startAt（HH:MM）、places（1 到 8 个 place id 的数组）。同一个 place 在所有 stage 中只能出现一次。可以省略 exitNode；可选 day（1 起始整数）表示第几天，省略按第 1 天处理。',
+    '- 可选 stages[].fixedOrder 是 places 的完整排列，求解器会按这个顺序访问，不再搜索其他顺序；若有 entryPlaceId 必须排在第一个，若有 endPlaceId 必须排在最后一个。可选 stages[].skippedPlaces 是 [{id,index}]，用于记录从 places 移出但暂时跳过的景点，通常由行程页的编辑路线操作维护；AI 生成新模型时不必填写这两个字段。',
     '- 多日行程按天排：每个 stage 写 day，1 表示出发日期，之后每天加 1；同一天可以分成多个 stage（重复同一个 day）。本地求解器把第 day 天换算成 trip.date + (day-1)，用该日期的星期检查 closedWeekdays。路线模型必须覆盖行程 planning.days 的每一天（1 到 N 每天至少一个 stage），否则求解会报缺少哪一天。若行程天数或日期改变，也要同步修改 stage.day 后重新求解。',
     '- journey 是非空数组，引用 stage 或 transfer；一个 stage 时通常写 [{"type":"stage","ref":"day1"}]。相邻 stage 之间必须插入 transfer。',
     '- variants 是非空数组，每项必须有 id；allowedModes 必须包含 "walk"，objectives 只能从 localTransportCost、totalSteps、totalMinutes 中选；可选 name、recommended、summary、tradeoffs、maxLocalTransport。',
@@ -3422,14 +3628,13 @@ function render(scrollMode = 'preserve') {
   const oldScrollTop = oldScroller ? oldScroller.scrollTop : null;
 
   const plans = Array.isArray(trip.plans) ? trip.plans : [];
-  const recommended = plans.find((plan) => plan && plan.id === trip.recommendedPlanId)
-    || plans.find((plan) => plan?.recommended)
-    || plans[0]
-    || null;
+  const recommended = currentPlanOf(trip);
   const hasPlans = plans.length > 0;
   const gaps = Array.isArray(trip.gaps) ? trip.gaps : [];
   const openGaps = gaps.filter((gap) => gap?.status !== 'resolved').length;
   const blockingGaps = gaps.filter((gap) => gap?.status !== 'resolved' && gap?.blocking === true).length;
+  const openEvidence = (Array.isArray(trip.evidence) ? trip.evidence : [])
+    .filter((item) => item?.status === 'unresolved').length;
   const hasArtifact = Boolean(trip.routeModel)
     || hasPlans
     || (Array.isArray(trip.itinerary) && trip.itinerary.length > 0)
@@ -3441,7 +3646,7 @@ function render(scrollMode = 'preserve') {
   const lastAssistantIndex = storedChat.reduce((found, message, index) => (
     message?.role !== 'user' ? index : found
   ), -1);
-  const artifactHtml = hasArtifact ? renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps) : '';
+  const artifactHtml = hasArtifact ? renderArtifact(trip, recommended, hasPlans, openGaps, blockingGaps, openEvidence) : '';
   const inlineTripForm = isBlankTripData(trip);
   const mainInert = isNarrow() && sidebarOpen ? ' inert' : '';
   const aiDisplay = aiDisplayInfo();
@@ -3482,10 +3687,17 @@ function render(scrollMode = 'preserve') {
   <div class="chat-inline-planner-head">
     <div class="sheet-kicker">NEW TRIP</div>
     <h2 id="inline-trip-form-title" class="sheet-title">填写旅行条件</h2>
-    <p class="sheet-intro">填写你能确定的条件；不确定的可以留空，让 AI 在对话里追问或查证。保存后会创建这趟行程，不会复制或继承其他行程的日期、同行者、证据和路线。</p>
+    <p class="sheet-intro">填写你能确定的条件；不确定的可以留空。填写内容会自动暂存在本机，创建后会开始这趟行程，不会复制或继承其他行程的日期、同行者、证据和路线。</p>
   </div>
   <div id="inline-trip-form-host"></div>
 </section>` : '';
+  const inlineSubmitBar = inlineTripForm ? `
+<div class="chat-inline-submit">
+  <div class="chat-inline-submit-inner">
+    <p id="inline-new-trip-submit-note" class="chat-inline-submit-note">名称和日期必填，其余可以留空。</p>
+    <button type="submit" form="new-trip-form" id="inline-new-trip-submit" class="web-btn web-btn-primary" aria-describedby="inline-new-trip-submit-note">创建行程</button>
+  </div>
+</div>` : '';
   const storageLabel = storageOK ? '本机保存' : '仅本次会话';
 
   app.innerHTML = `
@@ -3526,6 +3738,7 @@ function render(scrollMode = 'preserve') {
         ${inlineTripForm ? '' : `<div class="chat-topbar-sub">
           ${destinationMeta ? `<div class="chat-topbar-meta">${esc(destinationMeta)}</div>` : ''}
           <button type="button" class="chat-topbar-edit" data-action="edit-trip" title="编辑行程名称、日期和规划条件"${pending ? ' disabled' : ''}>${EDIT_ICON}<span>编辑条件</span></button>
+          ${hasArtifact ? '<button type="button" class="chat-topbar-result" data-action="jump-result" title="跳到当前结果卡">查看结果</button>' : ''}
         </div>`}
       </div>
       <span class="chat-topbar-mode" title="路线求解在本机浏览器运行">本地求解器</span>
@@ -3552,6 +3765,7 @@ function render(scrollMode = 'preserve') {
       </div>
     </div>
 
+    ${inlineSubmitBar}
     <div class="chat-composer-area">
       <form id="composer-form" class="chat-composer${pending ? ' is-pending' : ''}">
         <label class="chat-sr-only" for="composer-input">输入消息或本地指令</label>
@@ -3680,16 +3894,16 @@ function selectTrip(id) {
   selectedTripId = id;
   workspace.activeTripId = id;
   activeTab = 'plans';
+  itineraryEditing = false;
+  itineraryTimeEditing = false;
+  auditDetailsOpen = false;
   if (isNarrow()) sidebarOpen = false;
   persistState();
-  render('top');
+  render('artifact');
   focusConversationAfterRender(id);
 }
 
-function downloadState() {
-  const stamp = new Date().toISOString().slice(0, 10).replaceAll('-', '');
-  const filename = `travel-tool-notes-${stamp}.json`;
-  const blob = new Blob([`${JSON.stringify(workspace, null, 2)}\n`], { type: 'application/json' });
+function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -3699,6 +3913,105 @@ function downloadState() {
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return filename;
+}
+
+function downloadState() {
+  const stamp = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+  const filename = `travel-tool-notes-${stamp}.json`;
+  const blob = new Blob([`${JSON.stringify(workspace, null, 2)}\n`], { type: 'application/json' });
+  return downloadBlob(blob, filename);
+}
+
+function jumpToResult() {
+  const scroller = app.querySelector('#chat-scroll');
+  const card = app.querySelector('.chat-result-card');
+  if (!scroller || !card) return;
+  const top = Math.max(0, card.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 16);
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  scroller.scrollTo({ top, behavior: reduceMotion ? 'auto' : 'smooth' });
+  card.querySelector('.tp-tab[aria-selected="true"]')?.focus({ preventScroll: true });
+}
+
+async function copyItineraryText() {
+  const trip = currentTrip();
+  if (!trip) return;
+  const markdown = buildTripMarkdown(trip);
+  if (!markdown) {
+    showToast('当前没有可复制的行程。', 'error');
+    return;
+  }
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(markdown);
+      copied = true;
+    }
+  } catch {
+    copied = false;
+  }
+  if (!copied) {
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = markdown;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.select();
+      copied = document.execCommand('copy');
+      textarea.remove();
+    } catch {
+      copied = false;
+    }
+  }
+  showToast(
+    copied ? '已复制当前行程文本。' : '复制失败；请使用“下载 Markdown”或“打印 / PDF”。',
+    copied ? 'info' : 'error',
+  );
+}
+
+function downloadItineraryMarkdown() {
+  const trip = currentTrip();
+  if (!trip) return;
+  const markdown = buildTripMarkdown(trip);
+  if (!markdown) {
+    showToast('当前没有可导出的行程。', 'error');
+    return;
+  }
+  const filename = tripExportFilename(trip, 'md');
+  const blob = new Blob([`${markdown}\n`], { type: 'text/markdown;charset=utf-8' });
+  downloadBlob(blob, filename);
+  showToast(`已下载当前行程：${filename}`);
+}
+
+function printItinerary() {
+  const trip = currentTrip();
+  if (!trip) return;
+  const html = buildTripPrintHtml(trip);
+  if (!html) {
+    showToast('当前没有可打印的行程。', 'error');
+    return;
+  }
+  let root = document.getElementById('print-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'print-root';
+    root.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(root);
+  }
+  root.innerHTML = html;
+  const cleanup = () => {
+    root.innerHTML = '';
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup, { once: true });
+  showToast('已打开打印界面；可在打印窗口选择“另存为 PDF”。');
+  try {
+    window.print();
+  } catch {
+    cleanup();
+    showToast('无法打开打印界面；请使用“下载 Markdown”。', 'error');
+  }
 }
 
 function helpText() {
@@ -3763,7 +4076,8 @@ function validateRouteForTrip(trip) {
   }
 }
 
-function solveTrip(trip) {
+function solveTrip(trip, options = {}) {
+  const previousSelectedPlanId = planIdOf(trip);
   const blocking = (trip.gaps || []).filter((gap) => gap?.status !== 'resolved' && gap?.blocking === true);
   if (blocking.length) {
     return {
@@ -3819,13 +4133,18 @@ function solveTrip(trip) {
       ...plan,
       planningAudit: auditPlanAgainstPlanning(plan, trip),
     }));
-    trip.itinerary = result.itinerary;
+    const preferredPlanId = options.preserveSelection ? previousSelectedPlanId : result.recommendedPlanId;
+    const selectedPlanId = result.plans.some((plan) => plan.id === preferredPlanId)
+      ? preferredPlanId
+      : result.recommendedPlanId;
+    const selectedPlan = trip.plans.find((plan) => plan.id === selectedPlanId) || trip.plans[0];
+    trip.itinerary = selectedPlan?.itinerary ?? result.itinerary;
     trip.recommendedPlanId = result.recommendedPlanId;
+    trip.selectedPlanId = selectedPlanId;
     trip.pointsTotal = result.totalPoints;
-    trip.pointsCovered = result.plans.find((plan) => plan.id === result.recommendedPlanId)?.points ?? 0;
+    trip.pointsCovered = selectedPlan?.points ?? 0;
     trip.replanRequested = false;
-    const recommended = trip.plans.find((plan) => plan.id === trip.recommendedPlanId) || trip.plans[0];
-    trip.planningAudit = stampPlanningAudit(trip, recommended?.planningAudit || null);
+    trip.planningAudit = stampPlanningAudit(trip, selectedPlan?.planningAudit || null);
     trip.updatedAt = now;
     const details = result.plans
       .map((plan) => `${plan.id} ${plan.name}：约 ${formatSteps(plan.steps)} 步，当地交通 ${plan.localTransport}`)
@@ -3908,13 +4227,71 @@ function handleInstruction(trip, text) {
   return null;
 }
 
+function readNewTripDraft() {
+  try {
+    const raw = window.localStorage.getItem(NEW_TRIP_DRAFT_KEY);
+    if (!raw) return null;
+    const draft = JSON.parse(raw);
+    if (!draft || draft.version !== 1 || !draft.values || typeof draft.values !== 'object' || Array.isArray(draft.values)) return null;
+    return draft.values;
+  } catch {
+    return null;
+  }
+}
+
+function saveNewTripDraft() {
+  if (!newTripForm.classList.contains('is-inline') || editingTripId) return;
+  try {
+    const values = {};
+    for (const field of newTripForm.elements) {
+      if (!field.name || field.disabled || field.tagName === 'BUTTON' || field.type === 'file') continue;
+      values[field.name] = field.value;
+    }
+    window.localStorage.setItem(NEW_TRIP_DRAFT_KEY, JSON.stringify({
+      version: 1,
+      savedAt: new Date().toISOString(),
+      values,
+    }));
+  } catch {
+    /* Draft persistence is best-effort; form submission still works in memory. */
+  }
+}
+
+function clearNewTripDraft() {
+  try {
+    window.localStorage.removeItem(NEW_TRIP_DRAFT_KEY);
+  } catch {
+    /* Nothing else to clear when storage is unavailable. */
+  }
+}
+
+function restoreNewTripDraftToForm() {
+  const values = readNewTripDraft();
+  if (!values) return;
+  for (const field of newTripForm.elements) {
+    if (!field.name || !Object.prototype.hasOwnProperty.call(values, field.name)) continue;
+    const value = typeof values[field.name] === 'string' ? values[field.name] : '';
+    if (field.tagName === 'SELECT') {
+      if ([...field.options].some((option) => option.value === value)) field.value = value;
+    } else if (field.type !== 'file' && field.tagName !== 'BUTTON') {
+      field.value = field.maxLength > 0 ? value.slice(0, field.maxLength) : value;
+    }
+  }
+  for (const details of newTripForm.querySelectorAll('details')) {
+    if ([...details.querySelectorAll('input, textarea, select')].some((field) => String(field.value || '').trim())) {
+      details.open = true;
+    }
+  }
+}
+
 function prepareNewTripForm(trip) {
   const creating = isBlankTripData(trip);
   newTripForm.reset();
+  for (const details of newTripForm.querySelectorAll('details')) details.open = false;
   clearNewTripFieldError();
   const planning = planningForEditor(trip);
   const fields = newTripForm.elements;
-  fields.namedItem('title').value = trip.title;
+  fields.namedItem('title').value = creating && trip.placeholder === true && trip.title === NEW_CONVERSATION_TITLE ? '' : trip.title;
   fields.namedItem('destination').value = trip.destination || '';
   fields.namedItem('date').value = trip.date;
   for (const name of PLANNING_FORM_FIELD_NAMES) {
@@ -3924,9 +4301,12 @@ function prepareNewTripForm(trip) {
   newTripKicker.textContent = creating ? 'NEW TRIP' : 'EDIT TRIP';
   newTripTitle.textContent = creating ? '填写旅行条件' : '编辑旅行条件';
   newTripIntro.textContent = creating
-    ? '填写你能确定的条件；不确定的可以留空，让 AI 在对话里追问或查证。保存后会创建这趟行程，不会复制或继承其他行程的日期、同行者、证据和路线。'
+    ? '填写你能确定的条件；不确定的可以留空。填写内容会自动暂存在本机，创建后会开始这趟行程，不会复制或继承其他行程的日期、同行者、证据和路线。'
     : '修改行程名称、日期和已保存的规划条件。保存后保留现有路线模型、方案、证据和对话；路线条件、目的地或日期变化后需要重新求解。';
   newTripSubmit.textContent = creating ? '创建行程' : '保存条件';
+  if (creating && newTripForm.classList.contains('is-inline') && !editingTripId) {
+    restoreNewTripDraftToForm();
+  }
   return creating;
 }
 
@@ -3968,6 +4348,36 @@ function openEditTripDialog(trip) {
   newTripDialog.showModal();
   newTripDialog.scrollTop = 0;
   newTripForm.querySelector('#new-trip-title-input')?.focus();
+}
+
+async function handleLoadSample() {
+  if (sampleLoading) return;
+  if (pendingAi.size > 0) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再查看示例。', 'error');
+    return;
+  }
+  sampleLoading = true;
+  try {
+    const response = await fetch('./data/trips.json', { cache: 'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const raw = await response.json();
+    const trips = Array.isArray(raw) ? raw : raw?.trips;
+    if (!Array.isArray(trips) || trips.length === 0) throw new Error('示例文件里没有可用的行程。');
+    const incoming = normalizeState({ trips, activeTripId: trips[0]?.id });
+    const sample = incoming.trips[0];
+    const existing = workspace.trips.find((trip) => trip.id === sample.id);
+    if (existing) {
+      selectTrip(existing.id);
+      showToast('示例行程已存在，已为你打开。');
+      return;
+    }
+    mergeImportedState(incoming);
+    showToast(`已添加示例行程「${sample.title}」，可直接查看方案、行程、地图和证据。`);
+  } catch (error) {
+    showToast(`示例行程载入失败：${String(error?.message || error)}`, 'error');
+  } finally {
+    sampleLoading = false;
+  }
 }
 
 function openImportDialog() {
@@ -4301,14 +4711,551 @@ function confirmPlanningAuditItem(key) {
     planningSignature: JSON.stringify(trip.planning ?? null),
     modelSignature: JSON.stringify(trip.routeModel ?? null),
     date: trip.date,
-    planId: trip.recommendedPlanId,
+    planId: planIdOf(trip),
     keys: [...keys],
   };
   touchTrip(trip);
   clearAiUndo();
   const saved = persistState();
+  auditDetailsOpen = true;
   render('preserve');
-  showToast(saved ? '已记录人工确认；条件或路线模型改变后会自动失效。' : '已记录人工确认，但当前浏览器无法本地保存。', saved ? 'info' : 'error');
+  [...app.querySelectorAll('[data-action="unconfirm-audit-item"]')]
+    .find((button) => button.getAttribute('data-audit-key') === key)?.focus();
+  showToast(saved ? '已记录你的自行确认（非系统验证）；条件、路线模型或方案改变后会自动失效。' : '已记录人工确认，但当前浏览器无法本地保存。', saved ? 'info' : 'error');
+}
+
+function unconfirmPlanningAuditItem(key) {
+  const trip = currentTrip();
+  if (!trip) return;
+  const keys = currentPlanningConfirmationKeys(trip);
+  if (!keys.has(key)) return;
+  keys.delete(key);
+  if (keys.size) {
+    trip.planningConfirmations = {
+      ...trip.planningConfirmations,
+      keys: [...keys],
+    };
+  } else {
+    delete trip.planningConfirmations;
+  }
+  touchTrip(trip);
+  clearAiUndo();
+  const saved = persistState();
+  auditDetailsOpen = true;
+  render('preserve');
+  [...app.querySelectorAll('[data-action="confirm-audit-item"]')]
+    .find((button) => button.getAttribute('data-audit-key') === key)?.focus();
+  showToast(saved ? '已撤销该项人工确认，恢复为待确认。' : '已撤销人工确认，但当前浏览器无法本地保存。', saved ? 'info' : 'error');
+}
+
+function selectPlanForCurrentTrip(planId) {
+  const trip = currentTrip();
+  if (!trip) return;
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再切换方案。', 'error');
+    return;
+  }
+  const plan = (trip.plans || []).find((item) => item?.id === planId);
+  if (!plan) {
+    showToast('没有找到要查看的方案。', 'error');
+    return;
+  }
+  const previousPlan = currentPlanOf(trip);
+  if (previousPlan && !previousPlan.planningAudit && trip.planningAudit?.planId === previousPlan.id) {
+    previousPlan.planningAudit = trip.planningAudit;
+  }
+  if (!selectTripPlan(trip, planId)) return;
+  itineraryEditing = false;
+  itineraryTimeEditing = false;
+  auditDetailsOpen = false;
+  delete trip.planningConfirmations;
+  trip.planningAudit = plan.planningAudit ? stampPlanningAudit(trip, plan.planningAudit) : null;
+  touchTrip(trip);
+  clearAiUndo();
+  const saved = persistState();
+  render('preserve');
+  [...app.querySelectorAll('[data-action="select-trip-plan"]')]
+    .find((button) => button.getAttribute('data-plan-id') === planId)?.focus();
+  showToast(saved ? `已切换到「${plan.name || plan.id}」。` : '已切换方案，但当前浏览器无法本地保存。', saved ? 'info' : 'error');
+}
+
+function routeEditGuard() {
+  const trip = currentTrip();
+  if (!trip) return null;
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再修改路线。', 'error');
+    return null;
+  }
+  const plan = currentPlanOf(trip);
+  if (!trip.routeModel || !plan || !Array.isArray(plan.itinerary)
+    || !Array.isArray(plan.solver?.stageRoutes) || plan.solver.stageRoutes.length === 0) {
+    showToast('当前方案缺少阶段顺序，暂时无法手动修改路线。', 'error');
+    return null;
+  }
+  return { trip, plan };
+}
+
+function routeEditErrorText(reason) {
+  if (reason === 'edge') return '已经到达当前阶段的边界，不能再移动。';
+  if (reason === 'protected') return '入口/出口景点不能跳过，且每个阶段至少保留一个景点。';
+  if (reason === 'order-missing') return '当前方案缺少可用的阶段顺序，无法修改路线。';
+  if (reason === 'missing') return '没有找到这个景点在当前路线中的位置。';
+  if (reason === 'direction') return '无法识别移动方向。';
+  return '这次路线调整没有生效。';
+}
+
+function applyRouteModelChange(trip, perform, successText) {
+  const snapshot = {
+    routeModel: JSON.parse(JSON.stringify(trip.routeModel)),
+    solver: trip.solver ? JSON.parse(JSON.stringify(trip.solver)) : null,
+    replanRequested: Boolean(trip.replanRequested),
+    updatedAt: trip.updatedAt,
+    selectedPlanId: trip.selectedPlanId,
+  };
+  const plan = currentPlanOf(trip);
+  const change = perform(plan);
+  if (!change?.ok) {
+    showToast(routeEditErrorText(change?.reason), 'error');
+    return change || { ok: false };
+  }
+  const solved = solveTrip(trip, { preserveSelection: true });
+  if (!solved.ok) {
+    trip.routeModel = snapshot.routeModel;
+    trip.solver = snapshot.solver;
+    trip.replanRequested = snapshot.replanRequested;
+    trip.updatedAt = snapshot.updatedAt;
+    trip.selectedPlanId = snapshot.selectedPlanId;
+    showToast(`路线调整未保存，已保留原方案：${solved.text}`, 'error');
+    return { ...change, ok: false, solved };
+  }
+  touchTrip(trip);
+  clearAiUndo();
+  const saved = persistState();
+  render('preserve');
+  showToast(
+    saved ? successText : '路线已更新，但当前浏览器无法本地保存；刷新后会丢失。',
+    saved ? 'info' : 'error',
+  );
+  return { ...change, ok: true, solved, saved };
+}
+
+function focusItineraryPlaceButton(placeId, preferredAction = '', preferredDirection = null) {
+  const buttons = [...app.querySelectorAll('#panel-itinerary [data-action="move-route-place"], #panel-itinerary [data-action="skip-route-place"], #panel-itinerary [data-action="restore-route-place"]')]
+    .filter((button) => button.getAttribute('data-place-id') === placeId);
+  const enabled = buttons.filter((button) => !button.disabled);
+  let target = null;
+  if (preferredAction) {
+    const preferred = enabled.filter((button) => button.getAttribute('data-action') === preferredAction);
+    target = preferredDirection === null
+      ? preferred[0]
+      : preferred.find((button) => button.getAttribute('data-direction') === String(preferredDirection));
+  }
+  target = target || enabled[0] || buttons[0] || app.querySelector('#panel-itinerary [data-action="toggle-itinerary-edit"]');
+  target?.focus();
+}
+
+function toggleItineraryEditing() {
+  const context = routeEditGuard();
+  if (!context) return;
+  itineraryEditing = !itineraryEditing;
+  if (itineraryEditing) itineraryTimeEditing = false;
+  render('preserve');
+  app.querySelector('#panel-itinerary [data-action="toggle-itinerary-edit"]')?.focus();
+}
+
+function moveRoutePlace(placeId, direction) {
+  const context = routeEditGuard();
+  if (!context) return;
+  const { trip } = context;
+  const name = String(trip.routeModel.places?.[placeId]?.name || placeId);
+  const change = applyRouteModelChange(
+    trip,
+    (plan) => moveStagePlace(trip.routeModel, plan, placeId, direction),
+    `已将「${name}」${direction < 0 ? '上移' : '下移'}并重新求解；新顺序会应用于所有方案。`,
+  );
+  if (change?.ok) focusItineraryPlaceButton(placeId, 'move-route-place', direction);
+}
+
+function skipRoutePlace(placeId) {
+  const context = routeEditGuard();
+  if (!context) return;
+  const { trip } = context;
+  const name = String(trip.routeModel.places?.[placeId]?.name || placeId);
+  const change = applyRouteModelChange(
+    trip,
+    (plan) => skipStagePlace(trip.routeModel, plan, placeId),
+    `已跳过「${name}」并重新求解；可在“已跳过景点”中恢复。`,
+  );
+  if (change?.ok) focusItineraryPlaceButton(placeId, 'restore-route-place');
+}
+
+function restoreRoutePlace(stageId, placeId) {
+  const context = routeEditGuard();
+  if (!context) return;
+  const { trip } = context;
+  const name = String(trip.routeModel.places?.[placeId]?.name || placeId);
+  const change = applyRouteModelChange(
+    trip,
+    (plan) => restoreStagePlace(trip.routeModel, plan, stageId, placeId),
+    `已恢复「${name}」并重新求解。`,
+  );
+  if (change?.ok) focusItineraryPlaceButton(placeId, 'skip-route-place');
+}
+
+function dayTimeEditGuard() {
+  const trip = currentTrip();
+  if (!trip) return null;
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再调整时间。', 'error');
+    return null;
+  }
+  const plan = currentPlanOf(trip);
+  if (!plan || !Array.isArray(plan.itinerary) || plan.itinerary.length === 0) {
+    showToast('当前没有可调整时间的行程。', 'error');
+    return null;
+  }
+  return { trip, plan };
+}
+
+function dayTimeEditErrorText(reason) {
+  if (reason === 'invalid') return '请选择有效的开始时间。';
+  if (reason === 'unparseable') return '这一天有无法自动平移的时间格式（如跨午夜），请先手动修改或重新求解。';
+  if (reason === 'range') return '平移后会出现 00:00 以前或 24:00 以后的时间，无法应用。';
+  if (reason === 'missing') return '没有找到这一天的行程。';
+  return '这次时间调整没有生效。';
+}
+
+function dayStartInput(groupKey) {
+  return [...app.querySelectorAll('#panel-itinerary [data-day-start-input]')]
+    .find((input) => input.getAttribute('data-day-start-input') === groupKey) || null;
+}
+
+function ensureManualTimeBase(trip, plan) {
+  if (plan.manualTimeShift?.version === 1 && Array.isArray(plan.manualTimeShift.baseItinerary)) return;
+  plan.manualTimeShift = {
+    version: 1,
+    baseItinerary: JSON.parse(JSON.stringify(plan.itinerary)),
+    basePlanningAudit: plan.planningAudit ? JSON.parse(JSON.stringify(plan.planningAudit)) : null,
+    baseTripPlanningAudit: trip.planningAudit ? JSON.parse(JSON.stringify(trip.planningAudit)) : null,
+    baseConfirmations: trip.planningConfirmations ? JSON.parse(JSON.stringify(trip.planningConfirmations)) : null,
+    auditWasFresh: Boolean(currentPlanningAudit(trip)),
+  };
+}
+
+function finalizeManualTimeShift(trip, plan) {
+  const shift = plan.manualTimeShift;
+  trip.itinerary = plan.itinerary;
+  if (!shift) return false;
+  if (JSON.stringify(plan.itinerary) === JSON.stringify(shift.baseItinerary)) {
+    plan.planningAudit = shift.basePlanningAudit ? JSON.parse(JSON.stringify(shift.basePlanningAudit)) : null;
+    trip.planningAudit = shift.baseTripPlanningAudit ? JSON.parse(JSON.stringify(shift.baseTripPlanningAudit)) : null;
+    if (shift.baseConfirmations) trip.planningConfirmations = JSON.parse(JSON.stringify(shift.baseConfirmations));
+    else delete trip.planningConfirmations;
+    delete plan.manualTimeShift;
+    return false;
+  }
+  const auditWasFresh = Boolean(shift.auditWasFresh && currentPlanningAudit(trip));
+  delete trip.planningConfirmations;
+  if (auditWasFresh && trip.planning) {
+    const audit = auditPlanAgainstPlanning(plan, trip);
+    plan.planningAudit = audit;
+    trip.planningAudit = stampPlanningAudit(trip, audit);
+  } else {
+    plan.planningAudit = null;
+    if (trip.planningAudit?.planId === plan.id) trip.planningAudit = null;
+  }
+  return true;
+}
+
+function toggleItineraryTimeEditing() {
+  const context = dayTimeEditGuard();
+  if (!context) return;
+  itineraryTimeEditing = !itineraryTimeEditing;
+  if (itineraryTimeEditing) itineraryEditing = false;
+  render('preserve');
+  app.querySelector('#panel-itinerary [data-action="toggle-itinerary-time-edit"]')?.focus();
+}
+
+function applyItineraryDayStart(groupKey, newStart) {
+  const context = dayTimeEditGuard();
+  if (!context) return;
+  const { trip, plan } = context;
+  const preview = previewDayStartShift(plan.itinerary, groupKey, newStart);
+  const input = dayStartInput(groupKey);
+  if (!preview.ok) {
+    showToast(dayTimeEditErrorText(preview.reason), 'error');
+    input?.setAttribute('aria-invalid', 'true');
+    input?.focus();
+    return;
+  }
+  if (!preview.changed) {
+    input?.removeAttribute('aria-invalid');
+    input?.focus();
+    showToast('开始时间没有变化。');
+    return;
+  }
+  ensureManualTimeBase(trip, plan);
+  for (const update of preview.updates) plan.itinerary[update.index].time = update.time;
+  finalizeManualTimeShift(trip, plan);
+  touchTrip(trip);
+  clearAiUndo();
+  const saved = persistState();
+  render('preserve');
+  dayStartInput(groupKey)?.focus();
+  const stillManual = Boolean(plan.manualTimeShift);
+  showToast(
+    saved
+      ? (stillManual ? '已调整这一天所有行程的开始时间。' : '已恢复该天时间，当前方案回到求解结果。')
+      : '时间已调整，但当前浏览器无法本地保存；刷新后会丢失。',
+    saved ? 'info' : 'error',
+  );
+}
+
+function discardItineraryTimeEdits() {
+  const context = dayTimeEditGuard();
+  if (!context) return;
+  const { trip, plan } = context;
+  const shift = plan.manualTimeShift;
+  if (!shift || !Array.isArray(shift.baseItinerary)) {
+    showToast('没有可还原的时间调整。', 'error');
+    return;
+  }
+  plan.itinerary = JSON.parse(JSON.stringify(shift.baseItinerary));
+  plan.planningAudit = shift.basePlanningAudit ? JSON.parse(JSON.stringify(shift.basePlanningAudit)) : null;
+  trip.planningAudit = shift.baseTripPlanningAudit ? JSON.parse(JSON.stringify(shift.baseTripPlanningAudit)) : null;
+  if (shift.baseConfirmations) trip.planningConfirmations = JSON.parse(JSON.stringify(shift.baseConfirmations));
+  else delete trip.planningConfirmations;
+  delete plan.manualTimeShift;
+  trip.itinerary = plan.itinerary;
+  touchTrip(trip);
+  clearAiUndo();
+  const saved = persistState();
+  render('preserve');
+  app.querySelector('#panel-itinerary [data-action="toggle-itinerary-time-edit"]')?.focus();
+  showToast(
+    saved ? '已还原为路线模型的时间。' : '时间已还原，但当前浏览器无法本地保存；刷新后会丢失。',
+    saved ? 'info' : 'error',
+  );
+}
+
+function focusGapAction(action, gap, gapIndex) {
+  const buttons = [...app.querySelectorAll(`[data-action="${action}"]`)];
+  const target = (gap?.id && buttons.find((button) => button.getAttribute('data-gap-id') === gap.id))
+    || buttons.find((button) => button.getAttribute('data-gap-index') === String(gapIndex));
+  target?.focus();
+}
+
+function openGapDialog(gapId, gapIndex) {
+  const trip = currentTrip();
+  if (!trip) return;
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再修改缺口。', 'error');
+    return;
+  }
+  const gap = findGap(trip, gapId, gapIndex);
+  if (!gap) {
+    showToast('没有找到这个缺口。', 'error');
+    return;
+  }
+  resolvingGap = { tripId: trip.id, id: gap.id || '', index: Number(gapIndex) };
+  const title = gap.title || gap.id || '未命名缺口';
+  const detail = gap.detail ? `：${gap.detail}` : '';
+  gapDialogDetail.textContent = `${title}${detail}${gap.blocking === true ? '（该缺口会阻止求解）' : ''}`;
+  gapResolutionInput.value = '';
+  gapError.textContent = '';
+  gapResolutionInput.removeAttribute('aria-invalid');
+  gapResolutionInput.removeAttribute('aria-describedby');
+  gapDialog.showModal();
+  gapResolutionInput.focus();
+}
+
+function handleGapResolutionSubmit(event) {
+  event.preventDefault();
+  const reference = resolvingGap;
+  const trip = workspace?.trips?.find((item) => item.id === reference?.tripId) || null;
+  const outcome = resolveTripGap(trip, reference?.id, reference?.index, gapResolutionInput.value);
+  if (!trip || !outcome) {
+    gapDialog.close();
+    return;
+  }
+  const { gap } = outcome;
+  if (!outcome.resolved) {
+    gapError.textContent = '请填写处理说明，再标记为已解决。';
+    gapResolutionInput.setAttribute('aria-invalid', 'true');
+    gapResolutionInput.setAttribute('aria-describedby', 'gap-error');
+    gapResolutionInput.focus();
+    return;
+  }
+  touchTrip(trip);
+  clearAiUndo();
+  const saved = persistState();
+  gapDialog.close();
+  render('preserve');
+  focusGapAction('reopen-gap', gap, reference?.index);
+  showToast(saved ? '已将缺口标记为已解决。' : '已标记缺口，但当前浏览器无法本地保存。', saved ? 'info' : 'error');
+}
+
+function reopenGap(gapId, gapIndex) {
+  const trip = currentTrip();
+  if (!trip) return;
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再修改缺口。', 'error');
+    return;
+  }
+  const gap = reopenTripGap(trip, gapId, gapIndex);
+  if (!gap) {
+    showToast('没有找到这个缺口。', 'error');
+    return;
+  }
+  touchTrip(trip);
+  clearAiUndo();
+  const saved = persistState();
+  render('preserve');
+  focusGapAction('resolve-gap', gap, gapIndex);
+  showToast(saved ? '已重新打开这个缺口。' : '已重新打开缺口，但当前浏览器无法本地保存。', saved ? 'info' : 'error');
+}
+
+function focusEvidenceAction(action, item, evidenceIndex) {
+  const buttons = [...app.querySelectorAll(`[data-action="${action}"]`)];
+  const target = (item?.id && buttons.find((button) => button.getAttribute('data-evidence-id') === item.id))
+    || buttons.find((button) => button.getAttribute('data-evidence-index') === String(evidenceIndex));
+  target?.focus();
+}
+
+function openEvidenceDialog(evidenceId = null, evidenceIndex = null) {
+  const trip = currentTrip();
+  if (!trip) return;
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再修改证据。', 'error');
+    return;
+  }
+  const isNew = evidenceId === null && evidenceIndex === null;
+  const item = isNew ? null : findEvidence(trip, evidenceId, evidenceIndex);
+  if (!isNew && !item) {
+    showToast('没有找到要编辑的证据。', 'error');
+    return;
+  }
+  editingEvidence = {
+    tripId: trip.id,
+    isNew,
+    id: item?.id || '',
+    index: isNew ? (Array.isArray(trip.evidence) ? trip.evidence.length : 0) : Number(evidenceIndex),
+  };
+  evidenceForm.reset();
+  evidenceDialogTitle.textContent = isNew ? '添加证据' : '编辑证据';
+  evidenceTitleInput.value = item?.title || '';
+  evidenceValueInput.value = item?.value || '';
+  evidenceSourceInput.value = item?.source || '';
+  evidenceStatusInput.value = item?.status && EVIDENCE_STATUS[item.status] ? item.status : 'user_confirmed';
+  evidenceError.textContent = '';
+  for (const field of [evidenceTitleInput, evidenceValueInput, evidenceSourceInput, evidenceStatusInput]) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
+  evidenceDialog.showModal();
+  evidenceTitleInput.focus();
+}
+
+function handleEvidenceSubmit(event) {
+  event.preventDefault();
+  const reference = editingEvidence;
+  const trip = workspace?.trips?.find((item) => item.id === reference?.tripId) || null;
+  const result = saveTripEvidence(
+    trip,
+    reference?.isNew || !reference ? null : { id: reference.id, index: reference.index },
+    {
+      title: evidenceTitleInput.value,
+      value: evidenceValueInput.value,
+      source: evidenceSourceInput.value,
+      status: evidenceStatusInput.value,
+    },
+    localDateText(),
+  );
+  if (!result.ok) {
+    evidenceError.textContent = result.error;
+    const fields = {
+      title: evidenceTitleInput,
+      value: evidenceValueInput,
+      source: evidenceSourceInput,
+      status: evidenceStatusInput,
+    };
+    const field = fields[result.field] || null;
+    if (field) {
+      field.setAttribute('aria-invalid', 'true');
+      field.setAttribute('aria-describedby', 'evidence-error');
+      field.focus();
+    }
+    return;
+  }
+  touchTrip(trip);
+  clearAiUndo();
+  const saved = persistState();
+  const evidenceIndex = trip.evidence.indexOf(result.item);
+  editingEvidence = null;
+  evidenceDialog.close();
+  render('preserve');
+  focusEvidenceAction('edit-evidence', result.item, evidenceIndex);
+  showToast(
+    saved
+      ? (result.created ? '已添加证据。' : '已保存证据。')
+      : '已保存证据，但当前浏览器无法本地保存。',
+    saved ? 'info' : 'error',
+  );
+}
+
+function openEvidenceDeleteDialog(evidenceId, evidenceIndex) {
+  const trip = currentTrip();
+  if (!trip) return;
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再删除证据。', 'error');
+    return;
+  }
+  const item = findEvidence(trip, evidenceId, evidenceIndex);
+  if (!item) {
+    showToast('没有找到要删除的证据。', 'error');
+    return;
+  }
+  deletingEvidence = { tripId: trip.id, id: item.id || '', index: Number(evidenceIndex) };
+  evidenceDeleteText.textContent = `确定删除证据「${item.title || item.id || '未命名证据'}」？删除后它会从证据列表和待核实统计中移除；此操作不能撤销。`;
+  evidenceDeleteDialog.showModal();
+  evidenceDeleteDialog.querySelector('.sheet-actions [data-close]')?.focus();
+}
+
+function confirmDeleteEvidence() {
+  const reference = deletingEvidence;
+  if (!reference) return;
+  const trip = workspace?.trips?.find((item) => item.id === reference.tripId) || null;
+  if (!trip) {
+    deletingEvidence = null;
+    evidenceDeleteDialog.close();
+    return;
+  }
+  if (pendingAi.has(trip.id)) {
+    showToast('AI 正在生成回复，请先停止或等待完成后再删除证据。', 'error');
+    evidenceDeleteDialog.close();
+    return;
+  }
+  const result = deleteTripEvidence(trip, reference.id, reference.index);
+  if (!result.ok) {
+    deletingEvidence = null;
+    evidenceDeleteDialog.close();
+    showToast(result.error, 'error');
+    return;
+  }
+  const title = result.removed?.title || result.removed?.id || '未命名证据';
+  touchTrip(trip);
+  clearAiUndo();
+  const saved = persistState();
+  deletingEvidence = null;
+  evidenceDeleteDialog.close();
+  render('preserve');
+  const nextIndex = Math.min(result.index, trip.evidence.length - 1);
+  if (nextIndex >= 0) focusEvidenceAction('edit-evidence', trip.evidence[nextIndex], nextIndex);
+  else app.querySelector('[data-action="add-evidence"]')?.focus();
+  showToast(
+    saved ? `已删除证据「${title}」。` : '已删除证据，但当前浏览器无法本地保存；刷新后会恢复。',
+    saved ? 'info' : 'error',
+  );
 }
 
 function clearNewTripFieldError() {
@@ -4355,6 +5302,7 @@ async function handleNewTripSubmit(event) {
       delete newTripForm.dataset.inlineTripId;
       if (creating) reassignTripId(trip, createTripId('trip'));
       const saved = persistState();
+      if (saved && creating) clearNewTripDraft();
       render(creating ? 'top' : 'preserve');
       app.querySelector('#composer-input')?.focus();
       const message = creating
@@ -4374,6 +5322,7 @@ async function handleNewTripSubmit(event) {
     newTripForm.reset();
     newTripDialog.close();
     const saved = persistState();
+    if (saved) clearNewTripDraft();
     render('top');
     app.querySelector('#composer-input')?.focus();
     showToast(`已新建「${trip.title}」。`, saved ? 'info' : 'error');
@@ -4412,7 +5361,7 @@ function mergeImportedState(incoming, recoveryNote = '') {
   importDialog.close();
   const count = added + updated;
   const saved = persistState();
-  render('top');
+  render('artifact');
   app.querySelector('#composer-input')?.focus();
   showToast(`已导入 ${count} 趟行程（新增 ${added}，更新 ${updated}）${recoveryNote}。`, saved ? 'info' : 'error');
 }
@@ -5514,7 +6463,7 @@ function wireStaticUi() {
   for (const button of document.querySelectorAll('[data-close]')) {
     button.addEventListener('click', () => button.closest('dialog')?.close());
   }
-  for (const dialog of [newTripDialog, importDialog, renameTripDialog, deleteTripDialog, syncDialog, modelDialog]) {
+  for (const dialog of [newTripDialog, importDialog, renameTripDialog, deleteTripDialog, gapDialog, evidenceDialog, evidenceDeleteDialog, syncDialog, modelDialog]) {
     let pointerStartedOnBackdrop = false;
     dialog.addEventListener('pointerdown', (event) => {
       pointerStartedOnBackdrop = event.target === dialog;
@@ -5537,10 +6486,52 @@ function wireStaticUi() {
       target.removeAttribute('aria-describedby');
       newTripError.textContent = '';
     }
+    saveNewTripDraft();
   });
+  newTripForm.addEventListener('change', saveNewTripDraft);
   importForm.addEventListener('submit', handleImportSubmit);
   renameTripForm.addEventListener('submit', handleRenameTripSubmit);
   renameTripForm.addEventListener('input', clearRenameTripError);
+  gapForm.addEventListener('submit', handleGapResolutionSubmit);
+  gapResolutionInput.addEventListener('input', () => {
+    if (gapError.textContent || gapResolutionInput.getAttribute('aria-invalid') === 'true') {
+      gapError.textContent = '';
+      gapResolutionInput.removeAttribute('aria-invalid');
+      gapResolutionInput.removeAttribute('aria-describedby');
+    }
+  });
+  gapDialog.addEventListener('close', () => {
+    const reference = resolvingGap;
+    resolvingGap = null;
+    if (reference) {
+      window.setTimeout(() => focusGapAction('resolve-gap', { id: reference.id }, reference.index), 0);
+    }
+  });
+  evidenceForm.addEventListener('submit', handleEvidenceSubmit);
+  evidenceForm.addEventListener('input', () => {
+    if (!evidenceError.textContent) return;
+    evidenceError.textContent = '';
+    for (const field of [evidenceTitleInput, evidenceValueInput, evidenceSourceInput, evidenceStatusInput]) {
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-describedby');
+    }
+  });
+  evidenceDialog.addEventListener('close', () => {
+    const reference = editingEvidence;
+    editingEvidence = null;
+    if (!reference) return;
+    window.setTimeout(() => {
+      if (reference.isNew) app.querySelector('[data-action="add-evidence"]')?.focus();
+      else focusEvidenceAction('edit-evidence', { id: reference.id }, reference.index);
+    }, 0);
+  });
+  evidenceDeleteConfirmButton.addEventListener('click', confirmDeleteEvidence);
+  evidenceDeleteDialog.addEventListener('close', () => {
+    const reference = deletingEvidence;
+    deletingEvidence = null;
+    if (!reference) return;
+    window.setTimeout(() => focusEvidenceAction('delete-evidence', { id: reference.id }, reference.index), 0);
+  });
   importText.addEventListener('input', () => {
     if (importError.textContent || importText.getAttribute('aria-invalid') === 'true') clearImportError();
   });
@@ -5617,11 +6608,19 @@ function wireStaticUi() {
     }
   });
 
+  app.addEventListener('toggle', (event) => {
+    if (event.target?.classList?.contains('tp-audit-details')) auditDetailsOpen = event.target.open;
+  }, true);
+
   app.addEventListener('click', (event) => {
     const tabButton = event.target.closest('[data-tab]');
     if (tabButton) {
       const nextTab = tabButton.getAttribute('data-tab');
       if (!TABS.some((tab) => tab.id === nextTab) || nextTab === activeTab) return;
+      if (nextTab !== 'itinerary') {
+        itineraryEditing = false;
+        itineraryTimeEditing = false;
+      }
       activeTab = nextTab;
       render('preserve');
       if (event.detail === 0) app.querySelector(`[data-tab="${activeTab}"]`)?.focus();
@@ -5650,16 +6649,61 @@ function wireStaticUi() {
       openDeleteTripDialog(actionButton.getAttribute('data-trip-id') || '');
     } else if (action === 'new-trip') {
       startNewConversation();
+    } else if (action === 'load-sample') {
+      void handleLoadSample();
     } else if (action === 'edit-trip') {
       const trip = currentTrip();
       if (trip) openEditTripDialog(trip);
     } else if (action === 'confirm-audit-item') {
       confirmPlanningAuditItem(actionButton.getAttribute('data-audit-key') || '');
+    } else if (action === 'unconfirm-audit-item') {
+      unconfirmPlanningAuditItem(actionButton.getAttribute('data-audit-key') || '');
+    } else if (action === 'select-trip-plan') {
+      selectPlanForCurrentTrip(actionButton.getAttribute('data-plan-id') || '');
+    } else if (action === 'toggle-itinerary-edit') {
+      toggleItineraryEditing();
+    } else if (action === 'toggle-itinerary-time-edit') {
+      toggleItineraryTimeEditing();
+    } else if (action === 'apply-itinerary-day-start') {
+      const dayKey = actionButton.getAttribute('data-day-key') || '';
+      applyItineraryDayStart(dayKey, dayStartInput(dayKey)?.value || '');
+    } else if (action === 'discard-itinerary-time-edits') {
+      discardItineraryTimeEdits();
+    } else if (action === 'move-route-place') {
+      moveRoutePlace(
+        actionButton.getAttribute('data-place-id') || '',
+        Number(actionButton.getAttribute('data-direction')),
+      );
+    } else if (action === 'skip-route-place') {
+      skipRoutePlace(actionButton.getAttribute('data-place-id') || '');
+    } else if (action === 'restore-route-place') {
+      restoreRoutePlace(
+        actionButton.getAttribute('data-stage-id') || '',
+        actionButton.getAttribute('data-place-id') || '',
+      );
+    } else if (action === 'resolve-gap') {
+      openGapDialog(actionButton.getAttribute('data-gap-id') || '', actionButton.getAttribute('data-gap-index') || '');
+    } else if (action === 'reopen-gap') {
+      reopenGap(actionButton.getAttribute('data-gap-id') || '', actionButton.getAttribute('data-gap-index') || '');
+    } else if (action === 'add-evidence') {
+      openEvidenceDialog();
+    } else if (action === 'edit-evidence') {
+      openEvidenceDialog(actionButton.getAttribute('data-evidence-id') || '', actionButton.getAttribute('data-evidence-index') || '');
+    } else if (action === 'delete-evidence') {
+      openEvidenceDeleteDialog(actionButton.getAttribute('data-evidence-id') || '', actionButton.getAttribute('data-evidence-index') || '');
     } else if (action === 'import') {
       openImportDialog();
     } else if (action === 'export') {
       const filename = downloadState();
       showToast(`已导出 ${workspace.trips.length} 趟行程：${filename}`);
+    } else if (action === 'jump-result') {
+      jumpToResult();
+    } else if (action === 'copy-itinerary') {
+      void copyItineraryText();
+    } else if (action === 'download-itinerary') {
+      downloadItineraryMarkdown();
+    } else if (action === 'print-itinerary') {
+      printItinerary();
     } else if (action === 'download-recovery') {
       downloadRecoveryBackup();
     } else if (action === 'dismiss-recovery') {
@@ -5699,6 +6743,10 @@ function wireStaticUi() {
   });
 
   app.addEventListener('input', (event) => {
+    if (event.target?.hasAttribute?.('data-day-start-input')) {
+      event.target.removeAttribute('aria-invalid');
+      return;
+    }
     if (event.target?.id === 'sidebar-search') {
       sidebarQuery = event.target.value;
       const list = app.querySelector('#sidebar-list');
@@ -5722,6 +6770,13 @@ function wireStaticUi() {
   });
 
   app.addEventListener('keydown', (event) => {
+    if (event.target?.hasAttribute?.('data-day-start-input')) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        event.target.closest('.tp-day-time-edit')?.querySelector('[data-action="apply-itinerary-day-start"]')?.click();
+      }
+      return;
+    }
     if (event.target?.id === 'composer-input') {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();

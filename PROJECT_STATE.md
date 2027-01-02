@@ -1,120 +1,172 @@
 # Project State
 
-> 当前项目的可交接状态。用事实覆盖旧值，不追加聊天日志；不写密钥、Token、密码或个人隐私数据。
+> 当前项目的可交接状态。用事实覆盖旧值，不追加聊天日志；不写密钥、Token、密码或个人信息。
 
 ## 1. 当前任务
 
-- 目标：核对并处理 2027-01-02 复审报告 `/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md` 中已确认的缺陷。优先 P1（旧 ID 迁移、自动同步跨标签页覆盖、外币缺汇率），随后处理可复现的 P2/P3 正确性回归，并完成门禁与发布验证。
-- 当前交付状态：复审第一批已上线（功能提交 `821bcaf`，状态提交 `d88dc6f`，资源版本 `20270102-1214`）。复审第二批代码、测试和文档已在工作区完成：Node 69/69、独立 Chromium P3 回归 47 PASS、模型/页面回归 18 PASS；待提交、交付门禁、线上发布和公网 relay 更新。UX 专查属于单独的产品级范围。
-- 本轮已修复：
-  - P2-12：Anthropic 可选 `maxTokens` 设置；模型设置只在 Anthropic 协议显示「最大输出 tokens」，留空默认 8192，显式连接/工具测试预算优先。
-  - P2-13：Gemini 响应中的 text/thought/functionCall part 及 `thoughtSignature` 按顺序保存在 `geminiParts`，流式增量合并到对应 part，下一轮仅向 Gemini 原样回传；OpenAI/Anthropic/Azure 不携带。
-  - P2-14：relay 支持 `RELAY_ALLOWED_ORIGINS` 覆盖生产允许来源，保留回环开发来源，非法项与通配符忽略。
-  - P2-15：relay 默认不信任 `X-Forwarded-For`；`RELAY_TRUST_PROXY` 显式开启，按受信跳数从右向左取代理追加的客户端地址，非法值回退到 socket 地址。
-  - P3-2：chunked 超限不再 `req.destroy()` 让客户端看到重置，而是返回 HTTP 413 并关闭连接；`RELAY_MAX_BODY_BYTES` 可配置上限。
-  - P3-4/P3-5/P3-9：长证据 URL、长对话框标题/说明、长 toast、45 字符 badge 在 360px 下换行且不溢出。
-  - P3-6/P3-7/P3-8：新建、重命名、导入表单的错误关联与焦点/ARIA 状态；移动端错误文字移到字段附近；断点切换恢复可见控件焦点；窄屏对话框 Escape 后不再落到 BODY。
-  - 补充回归：P2-7 AI pending 禁止重命名、P2-11 `update_trip` 写盘失败回滚均有独立浏览器断言。
-- 验收标准：69 项 Node 测试通过；三个独立页面回归套件（本批复审 P3 47 项、模型 18 项，以及上一批 40 项）无失败；P3 长文本/ARIA/焦点退化、Gemini 签名跨轮回传、P2-7/P2-11 边界、relay Origin/XFF/413 均可复现；功能提交通过 `check-web-project`；线上资源版本、哈希、四组冒烟、Actions 和公网 relay 可复核。
-- 不在范围：P3-3 的流式响应当前作为已披露的设计边界保留（响应头后无总生成时限）；UX-1～UX-11 的产品级改造需要单独范围和优先级；真实付费模型/Key、真实 iPhone/VoiceOver/Firefox 不在本轮验证范围。
-- 约束条件：不使用真实 MintCN/模型 API Key；不在仓库、日志或文档写入真实 Token/Key；临时测试和部署脚本结束后清理。
+- 目标：接手 `travel-tool-notes` 开发。十一批 UX 已完成；用户进一步要求使用其一直打开的真实 Safari 页面（GitHub Pages、已连接 Macaron/deepseek-flash）做全流程实测，并确认改动后其他设备尺寸仍可用、随后提交改动。
+- 当前交付状态：接手基线为 `3ee09a2`。真实 Safari/模型测试、多设备响应式矩阵、Safari 下拉框高度修复和短横屏布局修复已完成；本轮改动提交到本地 `main`，**尚未推送或部署**。当前资源版本 `20270102-1749`。
+- 当前批次验收标准与结果：
+  1. 每条证据卡片有“编辑”和“删除”入口；无证据时仍只有“添加证据”；AI pending 时删除按钮禁用，处理函数再次拒绝打开。**通过（AI pending 仅代码检查）**。
+  2. 点击删除打开确认对话框，说明将删除的证据标题和影响；默认焦点在“取消”，取消、Escape、点击遮罩都关闭且不删除；确认后只移除目标证据，其他证据保持原 ID/顺序，持久化并清除 AI 撤销。**通过**。
+  3. 删除未解决（unresolved）证据后，顶栏待核实数量随删除更新；删到最后一条时显示空状态和“添加证据”；删除/取消后的焦点分别回到相邻证据的编辑按钮或原删除按钮。**通过**。
+  4. 对话框带正确 aria-labelledby/aria-describedby；移动端按钮至少 44px、无横向溢出；新增纯逻辑删除测试、真实 Chromium（桌面/移动）和交付门禁通过，前十批不回归。**通过**。
+  5. 原生 macOS Safari 专项实测：用原生 Safari 27.2 和真实页面交互覆盖创建/草稿、示例/方案、证据、缺口、路线/时间、导出/打印、模型校验、AI pending 和 390×844 窄屏。**通过**；测试发现 Safari 忽略 `<select>` 的 `min-height`（渲染高度 23px），已修复为桌面 42px、窄屏 46px，并重新通过 96 项测试和四组门禁。
+  6. 用户实际 Safari（正常实例、GitHub Pages、已配置模型）实测：通过 CUA 在真实页面创建临时行程，用真实 Macaron/deepseek-flash 完成路线生成、普通问答、工具写证据、刷新持久化和 AI 撤销；最后删除临时行程并恢复空白新对话。**通过**；实测同时发现 DSML 原始工具标记进入正文和一次短暂网络失败（重试成功），详见专项报告。
+  7. 多设备保证：检查 22 个视口的五个结果标签、18 个视口的三个关键对话框、24 个视口的新行程表单，无横向溢出；发现 568×320 极矮横屏下输入区底部越界 14px，增加短高度媒体查询后复测多组 280–430px 高横屏全部适配。**通过**（不宣称所有真实设备/字体缩放绝对无问题）。
+  8. 按用户要求提交改动到项目本地 Git；不推送、不部署，提交后工作区应保持干净。**提交由本轮执行，哈希见最终交付记录。**
+- 不在范围：本轮不做 DSML 工具文本的解析/执行、不重写 AI 协议；不做删除撤销/回收站、批量删除、AI onboarding、`.ics`/分享链接；不做 push、Pages 部署或向线上提交真实模型数据。
+- 约束条件：不覆盖前序修复；不引入构建工具或第三方依赖；只在用户当前真实 Safari 的临时测试行程上调用真实模型，不动原有行程；不读取或输出 API Key；用户已授权本地 Git 提交，未授权 push/部署。
 
 ## 2. 项目与基线
 
 - 项目目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web`
-- 复审报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md`
-- 版本控制 / 分支：工作区 `main`、`gh-pages`、`origin` 的上一功能基线为 `d88dc6f Record rereview batch 1 gate and online verification`；本批改动尚未提交。
-- 基准提交 / 当前功能提交：基线 `d88dc6f`；本批复审第二批待门禁后提交。
-- 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 确定性求解器/条件核对器；`assets/sync.js` Web Crypto + GitHub Gist；`relay/server.mjs` Node.js 22+ 中转。
-- 入口 / 启动方式：`python3 -m http.server 8899 --bind 127.0.0.1`，打开 `http://127.0.0.1:8899/`；中转 `PORT=8080 node relay/server.mjs`。
-- 测试命令：`npm test`（Node 22，无第三方依赖，当前 69 项，10 个测试文件）；`.github/workflows/test.yml` 在 main 推送和拉取请求时运行。交付前运行 `node scripts/check-web-project.mjs` 本地门禁。
-- 当前资源版本：`20270102-1247`（app/base/site/chat/icon 引用及 `sync.js` 内部 `ids.js` 导入均已同步），尚未上线；线上仍是 `20270102-1214`。
-- 当前公网 relay：上一批文件仍运行在 Railway free VM（`ssh railway.new`，`/app/server.mjs` + `/app/guard.mjs`，端口 8080）；本批 relay 代码待部署，需以 `RELAY_TRUST_PROXY=1` 启动。部署历史与证据见 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-relay-deployment.md`。
+- 复审报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md`（末节包含 UX-1～UX-11 的产品体验专查）
+- 接手基线 / 当前分支：`main`、`origin/main`、`gh-pages` 接手时均为 `3ee09a2`；本轮改动提交到本地 `main`，推送/部署未执行
+- 技术栈：原生 HTML/CSS/ES Modules；`assets/planner.js` 确定性求解器/条件核对器；`assets/sync.js` Web Crypto + GitHub Gist；`relay/server.mjs` 可选 Node.js 中转
+- 入口 / 启动方式：`python3 -m http.server 8899 --bind 127.0.0.1 --protocol HTTP/1.1`，打开 `http://127.0.0.1:8899/`；中转 `PORT=8080 node relay/server.mjs`。README 的本地预览命令绑定回环并使用 HTTP/1.1。
+- 测试命令：`npm test`（Node 22，无第三方依赖，当前 **96 项**，测试文件 16 组）；交付前运行 `node scripts/check-web-project.mjs` 本地门禁
+- 当前资源版本：`20270102-1749`；`index.html` 与 `assets/app.js`、`assets/sync.js` 的模块导入已同步，`assets/plans.js`、`assets/gaps.js`、`assets/evidence.js`、`assets/route-edit.js`、`assets/day-time.js`、`assets/trip-export.js` 已加入导入和语法检查；`assets/chat.css` 含 Safari 下拉框显式高度修复和极矮横屏布局规则
+- 本批修改前基线：`npm test` 96/96；本轮只改 CSS/版本/文档，未增加或修改测试文件。
 
 ## 3. 当前计划与进度
 
-- 本批已完成、待提交和门禁：
-  - `assets/models.js`：`normalizeAiConfig` 保存正整数 `maxTokens`；Anthropic 请求显式 `maxTokens` > 配置上限 > 默认 8192。新增 `sanitizeGeminiParts`、`geminiParts` 跟踪（流式/非流式 text、thought、functionCall 及签名），聊天结果返回 `geminiParts`，归一化和 `toGeminiContents` 只在 Gemini 请求回放。
-  - `assets/app.js`：模型表单字段读取/校验/启用/禁用；AI 流式轮次把 `geminiParts` 随 assistant tool-loop 消息传入并把最终结果写入 `meta.geminiParts`（仅 `status=ok`），`buildAiHistory` 在下一轮带上；新建/重命名/导入表单错误动态关联并清错；断点切换捕获和恢复焦点；对话框关闭兜底焦点；新建表单启用 `novalidate` 自定义校验。
-  - `index.html`：新增 `#model-max-tokens-field` / `#model-max-tokens`；新建错误移到字段附近并移除固定共享 `aria-describedby`；新建、重命名表单 `novalidate`。
-  - `assets/base.css`、`assets/site.css`、`assets/chat.css`：`.tp-chip`、`.tp-badges`、`.tp-evidence-source`、`.sheet-inner/.sheet-head/.sheet-title/.sheet-intro`、`.web-form-error`、`#toast-root` 的换行、最小宽度、box-sizing。
-  - `relay/guard.mjs`：`parseOriginAllowlist`、`parseTrustProxyHops`、按受信跳数从右向左取 XFF（默认关闭，使用 socket 地址）。
-  - `relay/server.mjs`：Origin/受信代理/请求体上限环境配置；chunked 和声明过长都返回 413 并 `Connection: close`；请求体读取器处理错误和 aborted。
-  - `tests/models.test.mjs`：新增 Anthropic 可配置预算、Gemini 非流式签名回放、Gemini 流式签名累加回放三项测试。
-  - `tests/relay-guard.test.mjs`、`tests/relay.test.mjs`：覆盖 Origin allowlist、受信跳数、XFF 默认忽略/按右端选择、配置 Origin 集成、chunked 413、轮换 XFF 不能绕过默认限流。
-  - `relay/README.md`、`README.md`、`assets/models.js` 注释：记录新配置和行为。
-- 独立 Chromium 回归（本地 8899，资源版本 1247 上重跑）：
-  - P3 套件 47 PASS：360px 长 URL/长标题/长 toast/badge 不溢出；新建/重命名/导入错误的焦点、`aria-invalid`、动态 `aria-describedby`、清错和移动端可见性；窄屏重命名/删除/导入 Escape 焦点；900px 断点下 tab、侧栏搜索与可见 toggle 的焦点恢复。
-  - 模型套件 18 PASS：Anthropic 字段只在 Anthropic 显示、值加载/保存/重开；Gemini 第一轮 thought/text 签名写入 `meta.geminiParts`，第二轮请求原样回放；AI pending 时重命名被拒且不打开对话框；模拟 `localStorage.setItem` 失败时 `update_trip` 内存/存储保持原标题且工具结果返回失败。
-- 上一批保留证据：`npm test` 61 项、浏览器主套件 29 PASS、P1-2 自动同步竞态 11 PASS，功能提交 `821bcaf`、状态提交 `d88dc6f`，证据 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-batch1.md`。
-- 进行中：提交本批、运行交付门禁、同步 `main`/`gh-pages`、部署公网 relay、线上核对。
-- 后续未做：P3-1 的退避计时专门回归仍缺（当前只有第一轮代码修复和代码审查）；P3-3 流式总时限作为已披露设计边界保留；UX-1～UX-11 需要产品层单独排期。
+- 已完成——UX 第一批：无 Key 的“查看示例/导入已有路线”入口、示例幂等载入、方案 A/B 选择联动行程/地图/指标/核对/持久化与旧数据回退；新增 `assets/plans.js` 与 3 项 Node 测试。
+- 已完成——UX 第二批：`verified` 显示为“已附来源”，证据可点 URL 来源；待核实 KPI 包含未决缺口 + 未核实证据；人工确认可撤销，徽标/摘要区分系统自动项与用户自行确认；模型 prompt 要求直接查阅来源才标 verified。
+- 已完成——UX 第三批：缺口页可填写处理说明并标记解决，已解决可重新打开；安全/持久化/焦点、阻塞缺口 replan 标记、AI pending 时禁用；新增 `assets/gaps.js` 与 3 项 Node 测试。
+- 已完成——UX 第四批：新对话表单标题默认为空，阻止“新对话”误建正式行程；可选区默认折叠；未提交草稿写入 `travel-tool-notes.new-trip-draft.v1`，刷新/重开恢复、成功创建清除，编辑已有行程不复用草稿。
+- 已完成——UX 第五批：证据页可手动新增/编辑；标题/内容/状态校验、`verified` 必须来源；编辑保留 ID/位置/detail；旧行程缺省证据数组可新增；新增 `assets/evidence.js` 与 3 项 Node 测试。
+- 已完成——UX 第六批：空白新对话在滚动区与输入区之间增加常驻“创建行程”提交栏；内嵌表单底部重复按钮隐藏；编辑对话框保留“保存条件”；真实 Chromium 覆盖首屏可见、校验、滚动不遮挡、键盘创建和 320/390/1024/1440 布局。
+- 已完成——UX 第七批：行程页编辑模式可对阶段内景点上移/下移或跳过/恢复；写入 `routeModel.stages[].fixedOrder` / `skippedPlaces` 并立即重新求解；失败回滚；新增 `assets/route-edit.js` 与 4 项 Node 测试。
+- 已完成——UX 第八批：行程页“调整时间”，按日期分组平移当天所有事件并保留时长/“左右”后缀；只修改当前方案，核对有效时重算核对，支持还原；新增 `assets/day-time.js` 与 3 项 Node 测试。
+- 已完成——UX 第九批：窄屏方案比较卡排在核对卡之前，完整核对日志收进默认折叠的“核对详情”；确认/撤销后保持展开与焦点；窄屏标签、编辑条件、确认按钮等提升到 44px。
+- 已完成——UX 第十批：结果卡增加“复制行程文本 / 下载 Markdown / 打印 / PDF”；顶栏增加“查看结果”，选中带结果行程/载入示例时自动定位；新增 `assets/trip-export.js` 与 3 项 Node 测试。
+- 已完成——UX 第十一批（当前）：
+  - `assets/evidence.js` 新增 `deleteTripEvidence(trip, evidenceId, evidenceIndex)`：按 ID 或索引定位、只 `splice` 目标、返回 `removed` 和 `index`；找不到或 Trip 缺失返回失败；新增 `tests/evidence.test.mjs` 删除用例（按 ID、按索引回退、缺失、空 Trip）。
+  - `assets/app.js` 的 `renderEvidence` 在每条证据的“编辑”旁增加“删除”，通过 `data-action="delete-evidence"`、证据 ID/索引定位，AI pending 时与编辑一样禁用。
+  - 新增 `#evidence-delete-dialog`：`aria-labelledby`/`aria-describedby`、说明文字、取消/“删除这条证据”按钮；打开时默认聚焦取消，不删除任何数据。
+  - 新增 `openEvidenceDeleteDialog` / `confirmDeleteEvidence`：打开前检查 AI pending；确认时再次检查 pending，调用纯逻辑删除，清除 AI 撤销，持久化并重渲染；更新 KPI；删除后优先聚焦下一条/上一条证据的“编辑”，无剩余证据时聚焦“添加证据”。
+  - 取消/Escape/遮罩走通用 dialog close，焦点回原“删除”按钮；确认删除时清空 `deletingEvidence` 以免关闭监听回焦点到已删除按钮。
+  - `base.css` 证据操作栏改为可换行并加间距；≤900px 下所有 `.sheet-actions .web-btn` 至少 44px，删除对话框的取消/确认按钮实测 44px。README 已同步删除说明和 96 项测试。
+- 已完成——原生 Safari 本地专项（自动化 Safari 实例）：
+  - 环境：macOS 27.2.1、原生 Safari 27.2（WebKit 605.1.15），通过 Safari MCP 控制本地 `http://127.0.0.1:8899/` 测试窗口；桌面视口实测约 1024×664 至 1440×848（窗口状态变化），再用窗口 bounds 切到 390×844，最后恢复桌面。
+  - 覆盖：首次创建/校验/草稿自动恢复与可选区展开、编辑隔离、示例载入、A/B 切换与各视图、证据增改删、缺口解决/重开/阻塞、示例跳过/恢复与重叠失败回滚、合成多日路线成功重排、按日调时/核对重算/方案隔离/清除、模型设置校验/保存/清除、拦截 fetch 模拟 AI pending 禁用与停止、复制到系统剪贴板、真实 Markdown 下载、打印调用、查看结果跳转、390px 抽屉/布局/对话框/触控尺寸。
+  - 发现并修复：Safari 不应用原生 `<select>` 的 `min-height`，实际高度 23px。`assets/chat.css` 的 `.web-field select` 增补 `height: 42px`，并在 `≤900px` 下覆盖为 `46px`；修复后新行程节奏、证据状态、模型服务商/协议下拉框均实测 46px，无横向溢出。
+  - 实测确认：Safari 复制成功，`pbpaste` 读到完整 Markdown；下载文件保存到桌面，文件名与内容正确（测试后移至 `/tmp/ttn-safari-native-qa/`）；对话框 Escape 真实按键可关闭并恢复焦点；AI pending 时相关按钮禁用、停止后恢复（fetch 被替换为等待 Promise，没有真实网络请求）。
+- 已完成——用户真实 Safari + 多设备矩阵（当前）：
+  - 用户指出先前的 Safari MCP 控制的是自动化实例；通过 macOS CUA 定位到正常 Safari 实例（pid 2323）的 GitHub Pages 窗口，页面模式为 `AI · Macaron · deepseek-flash`，原有行程「深圳大鹏半岛一日游」「澳门一日游」保持不变。
+  - 在这个真实页面中创建临时行程「Safari 真实模型验收-临时」，真实调用 Macaron/deepseek-flash：约 59.7 秒生成 4 个景点、5,800 步、自动核对通过的方案；普通只读问答约 2.8 秒返回“模型连通正常”；刷新后路线/方案/配置保留。
+  - 真实模型写入证据时第一次约 5.4 秒出现网络/跨域类失败提示，原方案保留；等待约 7 秒重试约 6.9 秒成功，页面显示「已执行：记录证据」和证据；点击「撤销这次修改」成功移除新证据并恢复操作前状态。
+  - 真实模型发现（未修复）：路线生成时模型正文中夹带带 `DSML` 前缀的原始工具调用标记（含两个 `add_gap` 调用）；页面把内部标记显示给用户，且这两个 `add_gap` 未实际执行。已记录到专项报告，未在未确认协议/安全边界前强行解析或静默删除。
+  - 清理：在用户页面删除临时行程并恢复空白新对话；原有两条行程、模型配置保留，无测试行程/证据留在界面。
+  - 响应式：Playwright Chromium 检查 22 个视口的 5 个结果标签、18 个视口的 3 个关键对话框、24 个视口的新行程表单；发现并修复 `568×320` 极矮横屏输入区超出视口 14px。
+  - `assets/chat.css` 新增短高度规则：`max-height:480px` 压缩顶栏/输入区/提交栏并隐藏 `.chat-disclaimer`，`max-height:420px` 隐藏 `.chat-inline-submit-note`；按钮仍 44px 可见。修复后 480×320、568×320、568×280、480×280、667×375、568×360、640×320 等空白表单，以及 568×320、600×320、640×360、667×375、844×390、932×430、568×280 等带结果页面，输入区底边都在视口内且无横向溢出。
+- 已通过：
+  - `npm test` **96/96**，0 失败，约 1.7 秒（2027-01-02）；日志 `/tmp/ttn-responsive-fix-tests.txt`。
+  - `check-web-project` 退出码 **0**：项目测试 96/96；Chrome/WebKit × 桌面/手机四组均 HTTP 200、0 控制台/页面/请求/HTTP 错误、0 axe serious-critical；Lighthouse performance 0.78、accessibility 1、best-practices 1、seo 1。
+  - 多设备矩阵：22 个视口 × 5 个结果标签、18 个视口 × 3 个关键对话框、24 个新行程表单视口；全部无横向溢出、对话框不越界、窄屏主要控件 44px；修复 568×320 后复测 280–430px 高横屏均无底部溢出。
+  - 用户真实 Safari 在线模型：路线生成、普通问答、刷新持久化、工具写证据、AI 撤销通过；原有行程未改、临时行程已删除；模型 DSML 正文泄漏和一次瞬时网络失败已记录为未修复发现。
+  - 原生 Safari：核心流程均通过；详见第 5 节“原生 Safari 实测”与 `/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-safari-native-qa-2027-01-02.md`。
+  - 桌面初始：示例证据 7 条，每条均有编辑/删除（删除按钮高 44px），添加证据存在；待核实 2 项、待核实证据 0 条。
+  - 添加一条 unresolved 证据后：证据 8 条，KPI 变为待核实 3 项/待核实证据 1 条；删除对话框说明“确定删除证据「待删除的待核实项」？删除后它会从证据列表和待核实统计中移除；此操作不能撤销。”，默认焦点“取消”，`aria-describedby=evidence-delete-text`、`aria-labelledby=evidence-delete-title`。
+  - Escape 取消：对话框关闭、证据仍 8 条、焦点回到该证据的“删除”按钮；取消按钮与点击遮罩同样不删除并回焦点。
+  - 确认删除该 unresolved 证据：证据 7 条，KPI 回到待核实 2 项/待核实证据 0 条，焦点到上一条“步数估算”的“编辑”按钮，toast“已删除证据「待删除的待核实项」。”
+  - 删除中间证据 `bus-168`：其余 ID 顺序为 `point-list, return-bus, border, shuttles, time-windows, walking-model`，焦点到原下一条 `return-bus` 的“编辑”按钮；连续删除剩余证据后，证据 0 条、显示“还没有来源记录。”并聚焦“添加证据”；刷新后仍为 0 条空状态。
+  - 移动 390×844（注入两条证据）：无横向溢出，编辑/删除/添加按钮均 44px；删除对话框 354×213、无内部横向溢出，取消/确认按钮 44px，默认焦点取消；确认第一条后剩 1 条，焦点到剩余 `mobile-2` 的“编辑”，KPI 同步从 3 项降到 2 项。
+  - 浏览器错误级别：0 errors / 0 warnings；无失败网络请求。
+  - 前十批保持：示例/导入、方案 A/B、证据新增/编辑、缺口、草稿/提交栏、路线编辑、时间调整、窄屏核对折叠、导出/打印/查看结果。
+- 待办：本轮已按用户授权提交本地 Git，推送/部署尚未授权。下一批 UX 可继续处理 AI onboarding、`.ics`/分享链接、删除撤销/回收站，以及真实模型 DSML 文本或瞬时网络失败的处理策略。
 
 ## 4. 改动范围
 
-- 修改文件（本批）：`assets/models.js`、`assets/app.js`、`assets/sync.js`（仅资源版本导入）、`assets/base.css`、`assets/site.css`、`assets/chat.css`、`index.html`、`relay/guard.mjs`、`relay/server.mjs`、`tests/models.test.mjs`、`tests/relay-guard.test.mjs`、`tests/relay.test.mjs`、`README.md`、`relay/README.md`、`PROJECT_STATE.md`。
-- 新增证据附件（本批）：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-batch2.md`、`travel-tool-notes-20270102-rereview-batch2-p3-browser.mjs`、`travel-tool-notes-20270102-rereview-batch2-model-browser.mjs` 及对应运行日志。
-- 未提交 / 未合并内容：本批全部功能、测试、文档和资源版本 `20270102-1247`；功能提交待门禁后写入本文件。
-- 外部部署目录：`projects/travel-planner-relay` 尚未同步本批 relay 代码；公网 VM 仍运行上一版，待部署。
-- 本轮未改动：`assets/planner.js`、`assets/ids.js` 逻辑、真实模型/Gist 测试脚本、上一批证据与 reviewer 临时产物。
+- 修改文件：`PROJECT_STATE.md`、`README.md`、`assets/app.js`、`assets/base.css`、`assets/chat.css`、`assets/planner.js`、`assets/sync.js`（仅版本号导入）、`index.html`（资源版本、删除确认对话框）、`tests/syntax.test.mjs`。
+- 新增文件：`assets/plans.js`、`assets/gaps.js`、`assets/evidence.js`、`assets/route-edit.js`、`assets/day-time.js`、`assets/trip-export.js`、`tests/plans.test.mjs`、`tests/gaps.test.mjs`、`tests/evidence.test.mjs`、`tests/route-edit.test.mjs`、`tests/day-time.test.mjs`、`tests/trip-export.test.mjs`。
+- 未改动/未纳入本批：`assets/models.js`、`assets/ids.js`、relay 代码、已有测试（仅扩展 evidence 测试）、`data/trips.json`；本轮改动只做本地 Git 提交，push/部署未执行。
+- 回滚方式：十一批改动是独立工作区 diff，可整体撤销上述修改并删除十二个新增文件恢复基线；本批可单独撤回删除按钮、确认对话框、`deleteTripEvidence`、通用窄屏 dialog 按钮样式和 README 段落。
 
 ## 5. 验证证据
 
-| 检查项 | 命令或操作 | 结果 | 证据（输出/日志/截图路径） |
+| 检查项 | 命令或操作 | 结果 | 证据 |
 |---|---|---|---|
-| 自动测试 | `npm test` | 通过 | 69/69，10 个测试文件；最终版本 `20270102-1247` 上重跑通过；含 Anthropic 可配置预算、Gemini 非流式/流式签名回放、relay Origin/trust proxy/413 回归 |
-| 模型协议单测 | `node --test tests/models.test.mjs`（由 `npm test` 执行） | 通过 | 新增 `normalizeAiConfig` 上限、Gemini thought/text/functionCall 签名在非流式/流式下的保存与回放，且签名不进入 OpenAI/Anthropic 请求 |
-| relay 单元/子进程测试 | `node --test tests/relay-guard.test.mjs tests/relay.test.mjs`（由 `npm test` 执行） | 通过 | Origin 配置与本地开发来源、默认忽略 XFF、受信 1/2 跳取右端、非法值回退、配置 Origin 预检、chunked 413 且上游未收到、默认轮换 XFF 仍限流 |
-| P3 页面回归 | 独立 Chromium 脚本 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-batch2-p3-browser.mjs` | 通过 | 47 PASS / 0 FAIL；360px/390px/断点场景，全部 0 页面/控制台错误 |
-| 模型页面回归 | 独立 Chromium 脚本 `/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-batch2-model-browser.mjs` | 通过 | 18 PASS / 0 FAIL；Anthropic 设置、Gemini 跨轮签名回放、pending 重命名拒绝、`update_trip` 失败回滚 |
-| 上一批回归 | 已存档脚本与证据 | 通过（历史） | 功能提交 `821bcaf` 上 61 项 Node、29 PASS 主套件、11 PASS 自动同步套件通过；本批未重复运行真实 Gist/长延迟同步 |
-| 交付门禁 | 待本批提交后运行 `node scripts/check-web-project.mjs <项目> --url http://127.0.0.1:8899/ --out <新目录> --audit --json` | 未运行 | 待提交后填入报告路径与结果 |
-| 线上资源 / Actions / 冒烟 | 待同步 `main`/`gh-pages` 后检查 | 未验证 | 预计资源版本 `20270102-1247`；待核对 GitHub Pages 哈希、四组冒烟、Actions |
-| 公网 relay 本批部署 | 待 `ssh railway.new` 更新并验证 | 未验证 | 当前仍是上一版；待部署后填入 8080 进程、`RELAY_TRUST_PROXY=1`、公网 401/429 与候选环境验证 |
+| 接手基线 | `npm test` at `3ee09a2` | 通过 | 69/69；`/tmp/ttn-baseline-20270102.txt` |
+| 本批修改前基线 | `npm test`（版本 1658） | 通过 | 95/95；`/tmp/ttn-trip-export-tests-final.txt` |
+| 本批证据纯逻辑 | `node --test tests/evidence.test.mjs` | 通过 | 5/5；`/tmp/ttn-evidence-delete-tests.txt` |
+| 本批完整测试 | `npm test`（2027-01-02，版本 1749） | 通过 | 96/96，0 失败；`/tmp/ttn-responsive-fix-tests.txt` |
+| 语法/静态 | `node --check` app/evidence；无旧 `?v=` 引用 | 通过 | 0 退出 |
+| 最终交付门禁 | `node scripts/check-web-project.mjs /Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-web --url http://127.0.0.1:8899/ --out /tmp/ttn-responsive-fix-gate-20270102-175427 --audit --json` | 通过，退出码 0 | `/tmp/ttn-responsive-fix-gate-20270102-175427/web-gate.json`；96/96 测试；四组浏览器/axe 通过；Lighthouse 0.78/1/1/1 |
+| 多视口结果页矩阵 | Chromium，22 个视口 × 5 个标签；紧凑高矩阵重测 7 个横屏 | 通过 | 无横向溢出；方案/核对顺序与触控 44px 正确；短横屏修复后输入区底边等于视口 |
+| 对话框矩阵 | Chromium，18 个视口 × 模型/证据新增/证据删除 | 通过 | 对话框均不越界无横向溢出；select 实际高 46px（≤900）/42px（>900）；横屏内部滚动 |
+| 新行程表单矩阵 | Chromium，24 个视口 + 修复后 7 个极矮横屏 | 发现并修复 | 修复前 568×320 输入区 bottom 334/320；修复后 280–375px 高横屏全部底边贴合、提交按钮 44px 可见 |
+| 用户真实 Safari | 正常 Safari（GitHub Pages，Macaron/deepseek-flash） | 已实测 | 真实路线生成 4 点/5,800 步/核对通过；只读问答 2.8s；刷新持久化；工具写证据后撤销成功；临时行程已删除 |
+| 真实模型异常 | 同一用户页面 | 已记录未修复 | 59.7s 路线回复正文夹带 DSML 原始工具标记；一次网络类失败 5.4s、等待后重试 6.9s 成功 |
+| 原生 Safari 环境 | macOS 27.2.1、Safari 27.2 / WebKit 605.1.15 | 已实测 | Safari MCP，本地测试窗口；桌面视口约 1024×664 至 1440×848，窄屏 390×844 |
+| Safari 创建/草稿 | Safari 原生页面 | 通过 | 空标题校验；草稿标题/目的地/预算/可选字段刷新后恢复，可选区自动展开；创建后草稿清除；编辑隔离保持 |
+| Safari 示例/方案 | 原生 Safari | 通过 | 示例载入 2 个 Trip/39 行程/7 证据/2 缺口；A/B 切换步数 19,000↔13,300、费用 ¥33.6↔¥43.6，地图/行程同步 |
+| Safari 证据/缺口 | 原生 Safari | 通过 | 新增/编辑/删除与校验、KPI 变化、刷新持久化；缺口解决/重开/阻塞重解提示；对话框 Escape/焦点正常 |
+| Safari 路线/时间 | 原生 Safari | 通过 | 示例跳过/恢复步数 13,300→15,300→13,300、成本同步、地图同步；回滚；多日成功重排 6,200→10,300；按天调时、方案隔离、核对 fail→pass |
+| Safari 导出/打印 | 原生 Safari + `pbpaste` + Downloads | 通过 | 剪贴板读到 1,955 字符 Markdown；下载到桌面并校验 3,792 字节；打印调用/DOM/清理由 stub 验证 |
+| Safari AI pending | 替换 fetch 为永久等待并停止 | 通过 | 生成中：方案切换消失、证据/缺口/路线/编辑/输入禁用；停止后恢复，当前输入框 disabled 复核为真 |
+| Safari 窄屏 | Safari 390×844 | 发现并修复 | 无横向溢出；标签/编辑/查看结果/输出/证据删除 44px；下拉框 23px→46px；修复后重新跑测试/门禁 |
+| 删除入口 | 示例证据页 | 通过 | 7 条证据各有编辑/删除；删除按钮 44px；无证据保留添加入口 |
+| 确认对话框 | 删除新加的 unresolved 证据 | 通过 | 默认焦点取消；标题/影响文案完整；aria 关联正确；Escape/取消/遮罩均不删除并回焦点 |
+| 确认删除与 KPI | 删除 unresolved 证据；删除中间项；删空 | 通过 | KPI 3→2；中间删除保留其余 ID/顺序；空状态和刷新持久化；焦点到相邻编辑/添加证据 |
+| 移动端 | Chromium 390×844 | 通过 | 无横向溢出；编辑/删除/添加 44px；对话框 354×213、取消/确认 44px；确认后焦点和 KPI 正确 |
+| 控制台/网络 | Playwright MCP 错误级别与网络请求 | 通过 | 0 errors / 0 warnings；无失败网络请求 |
+| 前十批回归 | Chromium 桌面/移动与 Node | 通过 | 示例/导入、A/B、证据新增/编辑、缺口、草稿/提交栏、路线编辑、时间调整、窄屏核对折叠、导出/查看结果 |
 
 ## 6. 未验证项、假设与残余风险
 
-- P3-3：流式响应在响应头之后没有总生成时限，README 已披露；本轮保持设计边界，不宣称已解决。
-- P3-1：第一轮修复了 focus/visibility 缩短退避的问题，但没有专门的定时自动同步回归；仍需在真实同步失败与定时器路径下验证。
-- 模型协议测试全部是本地模拟响应和假 Key；未用真实 Anthropic 旧模型验证 4096 上限，也未用真实 Gemini thinking 文本签名响应验证 4xx/质量变化。页面回归证明请求体和存储链路，不等同于真实 API 兼容性。
-- relay 的自建部署仅覆盖配置解析、默认不信任 XFF 和受信代理右端取值；真实公网 Railway 边缘行为需部署后再测，真实自建多跳代理未验证。`RELAY_TRUST_PROXY` 的错误配置可能导致限流过粗，不会在默认关闭时打开 XFF 绕过。
-- P3 页面回归只在 Chromium 360/390px 和桌面断点运行；真实 iPhone Safari、VoiceOver/NVDA、Firefox 未验证。主站门禁的 Chrome/WebKit 冒烟覆盖桌面和移动端，但不覆盖每个 ARIA/焦点细节。
-- UX-1～UX-11 未实施：无 Key 入门闭环、方案选择、结果页编辑、可信度标签、表单负担、术语、人工确认备注/撤销、移动端方案顺序与导出/打印能力属于产品级改造，需要单独范围。
-- 上一批保留风险：旧墓碑 ID 不映射迁移后的 Trip、浏览器 storage 无原子 CAS、恢复配额模拟、真实 iPhone、free VM 认领/计费状态确认；`app.js` 没有可导入的仓库内 DOM 单测，页面回归依赖存档脚本而非 CI。
-- 本批未重新用真实付费 Gist/模型 Key，也未验证真实 MintCN Key；所有新页面和 relay 测试使用本地 mock/假凭据。
+- AI pending 的禁用测试使用替换 `window.fetch` 为永不 resolve 的 Promise 模拟；原生 Safari 已确认按钮禁用、停止后恢复，但未在 pending 时强行调用处理函数验证拒绝路径。用户真实 Safari 上另做了真实模型路线生成、问答、工具写入和撤销。
+- 删除不可撤销：没有回收站/撤销删除，也没有批量删除；用户需要先自行导出整库备份。删除会清除 AI 撤销快照，这一行为符合当前数据保护策略。
+- 已在 macOS 原生 Safari 27.2（自动化实例）与用户正常 Safari 的线上页实测；没有新增/输出 API Key，没有使用 Gist；真实 Macaron/deepseek-flash 通过用户现有本机配置调用。未用真实 iPhone/iPad Safari、VoiceOver/NVDA、Firefox 或 Safari 最终打印对话框/PDF 输出验证。
+- 真实模型测试发现两个未修复问题：① 线上路线生成回复正文夹带带 `DSML` 的原始工具调用文字（含两个 `add_gap`），它们未被解析成真实缺口，页面待核实仍为 0；② 一次真实模型请求约 5.4 秒后以“请求没有到达模型服务”等通用错误失败，等待约 7 秒重试成功。当前 `assets/models.js` 没有针对 DSML 正文标记的处理；该模型协议异常不应被误报为已修复。
+- Safari 原生测试发现仍有一些次要按钮/快捷指令低于 44px（如会话列表抽屉开关 34px、底部快捷指令约 25px、侧栏穿透操作约 25px）；这些未在本轮改动，核心标签、编辑条件、查看结果、证据操作和对话框按钮已达标。
+- 响应式矩阵用 Playwright Chromium 22 个结果视口、18 个对话框视口、24 个新表单视口，以及原生 Safari 390×844 和桌面；不能构成对所有真实设备、字体缩放和软键盘动态视口的绝对保证。短横屏（max-height ≤480/≤420）为保住提交区，会隐藏 `.chat-disclaimer` 与 `.chat-inline-submit-note`。
+- 移动端对话框按钮 44px 是通用 `.sheet-actions .web-btn` 规则；Safari 与矩阵只覆盖代表性弹窗。`.web-field select` 通过显式 42px/46px 高度绕过 Safari 忽略 `min-height`，已验证多个下拉框，不保证系统级自定义字体/缩放下外观完全一致。
+- 用户正常 Safari 的临时测试行程已删除并恢复空白新对话，原有两条行程未改；删除可能在本机同步状态里留下该临时随机 ID 的墓碑。先前的自动化 Safari 测试把行程 Markdown 写入过系统剪贴板（已用 `pbpaste` 验证），下载文件移至 `/tmp/ttn-safari-native-qa/`；本地测试 origin 的数据不会影响用户正常 Safari 的 GitHub Pages 存储。
+- 本轮改动按用户授权只提交到本地 `main`；**未推送或部署**，所以远程 GitHub Pages 仍为 `20270102-1247`，线上页面还看不到本轮 1749 的响应式和 UX 修复。
 
 ## 7. 关键决策
 
-- 决策：Anthropic 输出预算在配置里使用可选正整数 `maxTokens`；请求优先级为显式参数 > 配置 > 8192，连接与工具探针继续使用小预算。
-- 原因：旧 Claude/兼容模型 4096 上限会拒绝固定 8192，但探针需要保持极小成本；让用户可配同时避免回归。
-- 决策：Gemini 采用有序 `geminiParts` 而非只依赖 functionCall 上的签名，按响应顺序记录 text/thought/functionCall，流式文本合并，重放时只对 Gemini 发出。
-- 原因：thinking 上下文签名不能丢、不能重排、不能泄漏到其他协议；签名只应跟随产生它的 part。
-- 决策：relay 默认把 socket 地址作为限流键并完全忽略 XFF；受信代理由 `RELAY_TRUST_PROXY` 跳数显式配置，从右向左取，值必须为合法 IP。生产 Railway 以 1 跳启动。
-- 原因：默认安全地覆盖直接暴露的自建部署；代理追加在左侧的客户端伪值不可信，受信跳数右端才是最近可信代理看到的地址。
-- 决策：超限请求读取阶段就发送 413 和 `Connection: close`，响应结束后再释放请求，不再直接 destroy 连接；请求体上限可用 `RELAY_MAX_BODY_BYTES` 覆盖但默认保持 8 MB。
-- 原因：客户端应看到可处理的 413 而不是连接重置，同时不再读取/转发超限数据。
-- 决策：界面错误状态动态绑定字段；新建表单移动错误到首个字段附近并使用自定义校验，重命名/导入空提交聚焦字段、置 `aria-invalid` 与 `aria-describedby`，输入即清理。断点切换捕获原地焦点并恢复到可见等价控件；对话框关闭后仅在焦点离开应用时兜底到侧栏 toggle。
-- 原因：避免一个字段的错误污染另一个字段、移动端错误离屏，以及重组 DOM 后焦点落到 BODY。
-- 延续决定：不将 P3-3、UX 改造或真实付费凭据验证伪装成本轮已完成；P3-3 与 UX 明确留作设计和产品范围。
+- 决策：删除证据采用带确认的不可撤销操作，只移除目标条目；不提供批量删除/回收站。删除前明确显示证据标题和影响，避免误删。
+- 决策：删除后焦点优先到下一条证据的编辑按钮，其次上一条；无剩余证据时聚焦“添加证据”，保持键盘操作连续性。
+- 决策：取消/Escape/遮罩关闭确认对话框时把焦点还给原“删除”按钮；确认路径在重渲染后聚焦相邻编辑按钮。
+- 决策：证据删除在纯逻辑模块实现并单测，DOM 层只负责确认、持久化、KPI 与焦点；AI pending 时禁用并二次拒绝。
+- 决策：为修复 Safari 忽略原生 `<select>` 的 `min-height`，对 `.web-field select` 使用显式 `height`（桌面 42px、窄屏 46px），不改变原生控件外观。
+- 决策：针对极矮横屏，`max-height:480px` 压缩顶栏/输入区/滚动区留白并隐藏免责声明，`max-height:420px` 再隐藏常驻提交栏的次级提示；44px 提交按钮和表单校验保留，换取内容区和输入区都位于视口内。
+- 决策：真实模型返回的 DSML 原始工具标记、一次瞬时请求失败只记录为已证实发现；在没有明确协议兼容设计与真实模型回归前不擅自执行或静默吞掉模型文本，本轮不修改 AI 协议层。
+- 决策：导出采用当前方案的 Markdown/打印视图，打印使用页面内隐藏 `#print-root` 与 `@media print` 专用样式；顶栏“查看结果”和自动定位解决结果卡可达性。
+- 决策：窄屏方案顺序通过 JS 条件返回不同 DOM 顺序，完整核对日志折叠并在确认/撤销时保持展开与焦点；桌面保持原布局。
+- 决策：时间调整采用当前方案的 `manualTimeShift` 覆盖层，不写回 routeModel；调时前核对有效时重算，失效时清空；还原恢复原始快照和人工确认。
+- 决策：路线修正写入 routeModel 并立即重新求解；`fixedOrder` 是 stage 完整访问顺序，`skippedPlaces` 保存跳过的景点和原顺序位；失败快照回滚。
+- 决策：方案选择使用 `selectedPlanId`，保留 `recommendedPlanId` 为求解器推荐；旧数据回退推荐/首个方案；切换更新 itinerary、pointsCovered、当前 audit 并清除 AI 撤销/人工确认。
+- 决策：无 Key 入口把示例作为空白主按钮，无路线模型的 Trip 提供“导入已有路线”；示例按 Trip ID 幂等加载。
+- 决策：证据 `verified` 文案改为“已附来源”，不宣称系统核验；来源 URL 可点击；确认和系统自动项分开显示且可撤销。
+- 决策：缺口由用户通过对话框手动解决/重开；处理说明必填并持久化；只有阻塞缺口状态变化需要重新求解。
+- 决策：新行程草稿只在 creating inline form 读写，独立于 Trip 状态；编辑已有 Trip 绝不读写该草稿；创建成功且持久化后才删除。
+- 决策：用户明确授权本轮提交；只提交到本地 `main`，push/Pages 部署仍需明确授权。
 
 ## 8. 待确认问题
 
-- UX-1～UX-11 是否进入下一产品迭代及优先级（无 Key 入门、示例入口、方案切换/采用、证据/缺口编辑、信任标签、表单缩短、导出/打印等）。
-- 是否要为 P3-3 增加可选总生成时限及默认值（会截断长思考/长工具回复，需要运营策略）。
-- 是否继续补 P3-1 的定时自动同步回归，或为 `app.js` 建立可导入的测试结构；目前页面回归脚本已存档但不在 CI。
-- 自建 relay 是否支持多跳受信代理、额外 Origin 列表和请求体上限的生产默认策略；当前通过环境变量处理。
-- 上一批残留：人工确认清除的独立回归、真实 iPhone 输入缩放、free VM 认领/计费状态确认。
+- 本轮改动已按授权提交到本地 `main`；是否继续授权 push 到 `origin/main`/`gh-pages` 并部署？目前远程 GitHub Pages 仍是 `20270102-1247`，不含本轮 1749 修复。
+- 真实模型 DSML 原始工具标记（含未执行的 `add_gap`）与一次瞬时请求失败需要如何处理？建议作为单独的模型协议兼容任务：解析/隐藏并补真实模型回归，而不是把这次失败当作已修复。
+- 是否需要为证据删除提供撤销/回收站，或批量删除？当前先完成带确认的单条删除闭环。
+- 下一批 UX 优先级：AI onboarding、`.ics`/分享链接、结果卡被聊天历史压制（UX-11 已部分处理）、真实用户测试？
 
 ## 9. 相关文档与链接
 
-- 复审报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md`
-- 当前线上预览（上一批，待本批发布）：https://zhangxw374.github.io/travel-tool-notes/?refresh=22
-- 本批验证汇总：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-batch2.md`
-- 本批浏览器脚本：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-batch2-p3-browser.mjs`、`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-batch2-model-browser.mjs`
-- 上一批验证汇总：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-rereview-batch1.md`
-- 上一批交付门禁：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-121804-rereview/web-gate.json`
-- 上一批 relay 部署证据：`/Users/apple/.local/share/ai-tools/web-qa/travel-tool-notes-20270102-relay-deployment.md`
-- 公网中转健康检查：https://preview-1723e70eb5eef967.up.railway.app/health
-- 仓库：https://github.com/zhangxw374/travel-tool-notes
-- 外部部署目录：`/Users/apple/Documents/deepseek-harness/default-workspace/projects/travel-planner-relay`
-- 中转源码与配置说明：`relay/server.mjs`、`relay/guard.mjs`、`relay/README.md`
+- 复审报告与 UX 专查：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-rereview-2027-01-02.md`
+- 项目 README：`README.md`（已更新十一批 UX 功能、原生 Safari 专项、多设备与极矮横屏修复、证据删除、导出/打印、HTTP/1.1 本地预览、窄屏方案/核对、时间调整、路线编辑、常驻提交栏、证据新增/编辑、草稿/表单、缺口操作、可信度、确认撤销和 96 项测试）
+- 本批最终门禁报告：`/tmp/ttn-responsive-fix-gate-20270102-175427/web-gate.json`
+- 本批测试日志：`/tmp/ttn-responsive-fix-tests.txt`
+- 本批证据专项测试日志：`/tmp/ttn-evidence-delete-tests.txt`
+- 原生 Safari 专项报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-safari-native-qa-2027-01-02.md`
+- 用户真实 Safari + 多设备复测报告：`/Users/apple/Documents/deepseek-harness/default-workspace/research/travel-tool-notes-live-safari-responsive-qa-2027-01-02.md`
+- Safari 真实下载验证文件：`/tmp/ttn-safari-native-qa/澳门一日游-2027-01-03.md`
+- 历史导出/查看结果门禁：`/tmp/ttn-trip-export-gate-20270102-170522/web-gate.json`
+- 历史窄屏门禁：`/tmp/ttn-mobile-audit-gate-20270102-150925/web-gate.json`
+- 历史时间调整门禁：`/tmp/ttn-day-time-gate-20270102-150400/web-gate.json`
+- 历史路线编辑门禁：`/tmp/ttn-route-edit-gate-20270102-145324/web-gate.json`
+- 历史基线证据：命令记录在复审报告与 Git 历史中的 `821bcaf`、`3ee09a2`
+- 仓库：<https://github.com/zhangxw374/travel-tool-notes>
+- 本地预览：<http://127.0.0.1:8899/>（本次验证服务器，收尾时关闭）

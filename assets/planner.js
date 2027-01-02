@@ -322,6 +322,7 @@ export function validateRouteModel(model) {
   assert(Array.isArray(stages) && stages.length > 0, 'routeModel.stages must be a non-empty array');
   const stageById = new Map();
   const seenPlaces = new Set();
+  const skippedPlaces = new Set();
   for (const stage of stages) {
     assert(isObject(stage), 'Each stage must be an object');
     assert(typeof stage.id === 'string' && stage.id.length > 0, 'stage.id is required');
@@ -350,7 +351,39 @@ export function validateRouteModel(model) {
       assert(stage.endPlaceId !== stage.entryPlaceId, `stage "${stage.id}" cannot use the same place as start and end`);
     }
     if (stage.exitNode !== undefined) knownNode(stage.exitNode, `stage "${stage.id}".exitNode`);
+    if (stage.fixedOrder !== undefined) {
+      assert(Array.isArray(stage.fixedOrder), `stage "${stage.id}".fixedOrder must be an array`);
+      assert(stage.fixedOrder.length === stage.places.length, `stage "${stage.id}".fixedOrder must list every place exactly once`);
+      assert(new Set(stage.fixedOrder).size === stage.fixedOrder.length, `stage "${stage.id}".fixedOrder contains duplicates`);
+      for (const placeId of stage.fixedOrder) {
+        assert(stage.places.includes(placeId), `stage "${stage.id}".fixedOrder references a place not in stage.places: "${placeId}"`);
+      }
+      if (stage.entryPlaceId !== undefined) {
+        assert(stage.fixedOrder[0] === stage.entryPlaceId, `stage "${stage.id}".fixedOrder must start with its entryPlaceId`);
+      }
+      if (stage.endPlaceId !== undefined) {
+        assert(stage.fixedOrder[stage.fixedOrder.length - 1] === stage.endPlaceId,
+          `stage "${stage.id}".fixedOrder must end with its endPlaceId`);
+      }
+    }
+    if (stage.skippedPlaces !== undefined) {
+      assert(Array.isArray(stage.skippedPlaces), `stage "${stage.id}".skippedPlaces must be an array`);
+      for (const entry of stage.skippedPlaces) {
+        assert(isObject(entry), `stage "${stage.id}".skippedPlaces entries must be objects`);
+        assert(typeof entry.id === 'string' && entry.id.length > 0, `stage "${stage.id}".skippedPlaces entry id is required`);
+        assert(Object.prototype.hasOwnProperty.call(places, entry.id),
+          `stage "${stage.id}".skippedPlaces references unknown place "${entry.id}"`);
+        assert(!stage.places.includes(entry.id), `stage "${stage.id}".skippedPlaces cannot include an active place "${entry.id}"`);
+        assert(Number.isInteger(entry.index) && entry.index >= 0,
+          `stage "${stage.id}".skippedPlaces entry index must be a non-negative integer`);
+        assert(!skippedPlaces.has(entry.id), `place "${entry.id}" appears in skippedPlaces more than once`);
+        skippedPlaces.add(entry.id);
+      }
+    }
     stageById.set(stage.id, stage);
+  }
+  for (const placeId of skippedPlaces) {
+    assert(!seenPlaces.has(placeId), `place "${placeId}" cannot be both active and skipped`);
   }
 
   const variants = model.variants;
@@ -615,7 +648,8 @@ function searchStage({ model, stage, variant, nodes, dateWeekday, dayOffset = 0,
   const entryPlace = stage.entryPlaceId ? places[stage.entryPlaceId] : undefined;
   const endPlace = stage.endPlaceId ? places[stage.endPlaceId] : undefined;
   const fixedIds = new Set([stage.entryPlaceId, stage.endPlaceId].filter(Boolean));
-  const remaining = stage.places.filter((id) => !fixedIds.has(id));
+  const fixedOrder = Array.isArray(stage.fixedOrder) ? stage.fixedOrder : null;
+  const remaining = (fixedOrder ?? stage.places).filter((id) => !fixedIds.has(id));
   const startAt = stageStart ?? parseClock(stage.startAt, 'stage.startAt');
   const deadlineFloor = deadline?.deadlineFloor;
   const overDeadline = (time) => deadlineFloor !== undefined && Math.floor(time + 1e-9) > deadlineFloor;
@@ -710,7 +744,8 @@ function searchStage({ model, stage, variant, nodes, dateWeekday, dayOffset = 0,
       }
       return;
     }
-    for (const nextId of remainingIds) {
+    const nextIds = fixedOrder ? remainingIds.slice(0, 1) : remainingIds;
+    for (const nextId of nextIds) {
       if (!search.check()) return;
       const others = remainingIds.filter((id) => id !== nextId);
       for (const option of travelOptions(currentNode, nextId)) {
